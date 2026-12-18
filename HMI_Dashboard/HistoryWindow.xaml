@@ -1,39 +1,42 @@
 ﻿<Window x:Class="HMI_Dashboard.HistoryWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="歷史事件查詢" Height="500" Width="800"
-        Background="#1E1E2E">
+        Title="MES 歷史查詢" Height="600" Width="1100"
+        MinHeight="450" MinWidth="760" Background="{StaticResource SurfaceBrush}" Style="{StaticResource MaterialDesignWindow}">
 
     <Grid Margin="15">
         <Grid.RowDefinitions>
-            <RowDefinition Height="50"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="50"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- 查詢條件列 -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
+        <WrapPanel Grid.Row="0" VerticalAlignment="Center">
             <TextBlock Text="開始日期：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
             <DatePicker x:Name="StartDate" Width="130" Margin="0,0,15,0"/>
 
             <TextBlock Text="結束日期：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
             <DatePicker x:Name="EndDate" Width="130" Margin="0,0,15,0"/>
 
-            <Button x:Name="BtnQuery" Content="🔍 查詢" 
-                    Background="#27AE60" Foreground="White"
+            <TextBlock Text="機台：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
+            <ComboBox x:Name="MachineFilter" Width="125" Margin="0,0,12,0"/>
+            <TextBlock Text="工單：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
+            <ComboBox x:Name="WorkOrderFilter" Width="145" Margin="0,0,12,0"/>
+
+            <Button x:Name="BtnQuery" Content="🔍 查詢"
                     Padding="15,5" Margin="0,0,10,0"
                     Click="BtnQuery_Click"/>
 
-            <Button x:Name="BtnExport" Content="📥 匯出 CSV" 
-                    Background="#8E44AD" Foreground="White"
+            <Button x:Name="BtnExport" Content="📥 匯出 CSV"
                     Padding="15,5"
                     Click="BtnExport_Click"/>
-        </StackPanel>
+        </WrapPanel>
 
         <!-- 資料表格 -->
         <DataGrid Grid.Row="1" x:Name="ResultGrid"
-                  Background="#2A2A3E" Foreground="White"
-                  RowBackground="#2A2A3E" AlternatingRowBackground="#33334A"
+                  Background="{StaticResource CardBrush}" Foreground="White"
+                  RowBackground="{StaticResource CardBrush}" AlternatingRowBackground="{StaticResource RaisedBrush}"
                   GridLinesVisibility="Horizontal" BorderThickness="0"
                   ColumnHeaderHeight="35" AutoGenerateColumns="False"
                   IsReadOnly="True" Margin="0,10">
@@ -49,6 +52,8 @@
                 <DataGridTextColumn Header="事件類型" Binding="{Binding EventType}" Width="100"/>
                 <DataGridTextColumn Header="溫度數值 (°C)" Binding="{Binding Value}" Width="120"/>
                 <DataGridTextColumn Header="發生時間" Binding="{Binding OccurredAt}" Width="*"/>
+                <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="100"/>
+                <DataGridTextColumn Header="工單" Binding="{Binding WorkOrderNo}" Width="120"/>
             </DataGrid.Columns>
         </DataGrid>
 

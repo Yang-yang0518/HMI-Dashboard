@@ -1,208 +1,349 @@
-﻿using LiveChartsCore;
+using LiveChartsCore;
 using LiveChartsCore.SkiaSharpView;
 using LiveChartsCore.SkiaSharpView.Painting;
 using SkiaSharp;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Brushes = System.Windows.Media.Brushes;
 
-namespace HMI_Dashboard
+namespace HMI_Dashboard;
+
+public partial class MainWindow : Window
 {
-    public partial class MainWindow : Window
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly HmiRepository _repository = new();
+    private readonly ProductionSimulationService _simulation = new();
+    private readonly Random _random = new();
+    private readonly ObservableCollection<double> _tempValues = new();
+    private readonly List<string> _timeLabels = new();
+    private bool _isRunning;
+    private bool _alarmActive;
+    private bool _warningActive;
+    private int _uptimeTicks;
+    private int _totalTicks;
+    private int _totalGood;
+    private int _totalDefects;
+    private int _todayAlarms;
+    private DateTime _dailyDate = DateTime.Today;
+    private bool _databaseIssueReported;
+    private readonly System.Windows.Forms.NotifyIcon _alertIcon = new() { Icon = System.Drawing.SystemIcons.Warning, Visible = true };
+    public ObservableCollection<ISeries> Series { get; } = new();
+    public ObservableCollection<Axis> XAxes { get; } = new();
+    public ObservableCollection<Axis> YAxes { get; } = new();
+    public SolidColorPaint LegendTextPaint { get; } = new(new SKColor(229, 231, 235));
+    public SolidColorPaint LegendBackgroundPaint { get; } = new(new SKColor(31, 41, 55));
+    public ObservableCollection<MachineCard> Machines => _simulation.Machines;
+    public ObservableCollection<WorkOrderRow> WorkOrders => _simulation.WorkOrders;
+    public ObservableCollection<AppToast> Toasts { get; } = new();
+
+    public MainWindow()
     {
-        // Timer
-        private DispatcherTimer _timer = new();
-        
-        private string _connStr =
-    @"Server=.\sql2025;Database=HMI;Trusted_Connection=True;TrustServerCertificate=True;";
-
-        // 圖表資料
-        public ObservableCollection<ISeries> Series { get; set; }
-        public ObservableCollection<Axis> XAxes { get; set; }
-        public ObservableCollection<Axis> YAxes { get; set; }
-        private ObservableCollection<double> _tempValues = new();
-        private List<string> _timeLabels = new();
-
-        // 狀態
-        private bool _isRunning = false;
-        private Random _random = new();
-
-        public MainWindow()
+        InitializeComponent();
+        Closed += (_, _) =>
         {
-            InitializeComponent();
-            InitChart();
-            DataContext = this;
+            _timer.Stop(); _clockTimer.Stop();
+            try { _simulation.FlushPendingRecords(); } catch (Exception ex) { LogException("關閉時寫入產量", ex); }
+            _alertIcon.Visible = false; _alertIcon.Dispose();
+        };
+        DataContext = this;
+        Series.Add(new LineSeries<double> { Values = _tempValues, Name = "溫度", Stroke = new SolidColorPaint(new SKColor(56, 189, 248), 3), GeometrySize = 0, Fill = null });
+        XAxes.Add(new Axis { Name = "時間", Labels = _timeLabels, LabelsPaint = new SolidColorPaint(new SKColor(156, 163, 175)), NamePaint = new SolidColorPaint(new SKColor(209, 213, 219)), TextSize = 11 });
+        YAxes.Add(new Axis { LabelsPaint = new SolidColorPaint(SKColors.Gray), MinLimit = 0, MaxLimit = 150 });
+        YAxes[0].Name = "溫度 (°C)";
+        YAxes[0].NamePaint = new SolidColorPaint(new SKColor(209, 213, 219));
+        try
+        {
+            DatabaseService.EnsureSchema();
+            _repository.RepairIncompleteCompletedWorkOrders();
             LoadLastRecipe();
+            _simulation.LoadState();
+            LoadDailyStats();
         }
-
-        private void InitChart()
+        catch (Exception ex) { ReportDatabaseIssue("啟動資料庫服務", ex); }
+        _timer.Tick += OnTimerTick;
+        UpdateWorkOrderActionButtons();
+        // Keep simulated sensors alive even while every machine is idle.
+        _timer.Start();
+        ClockText.Text = DateTime.Now.ToString("yyyy/MM/dd  HH:mm:ss");
+        _clockTimer.Tick += (_, _) =>
         {
-            Series = new ObservableCollection<ISeries>
+            ClockText.Text = DateTime.Now.ToString("yyyy/MM/dd  HH:mm:ss");
+            if (_dailyDate != DateTime.Today) LoadDailyStats();
+        };
+        _clockTimer.Start();
+        Closed += (_, _) => _clockTimer.Stop();
+    }
+
+    private void BtnStart_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isRunning) return;
+        _isRunning = true; _timer.Start(); StatusLight.Fill = Brushes.LimeGreen; StatusText.Text = "運轉中"; AddLog("單機 HMI 模擬啟動");
+    }
+    private void BtnStop_Click(object sender, RoutedEventArgs e)
+    {
+        _isRunning = false;
+        StatusLight.Fill = Brushes.Yellow; StatusText.Text = "待機"; AddLog("單機 HMI 模擬停止");
+    }
+    private void OnTimerTick(object? sender, EventArgs e)
+    {
+        _totalTicks++;
+        if (_isRunning) TickSingleMachineHmi();
+        var result = _simulation.Tick();
+        _totalGood += result.GoodAdded;
+        _totalDefects += result.DefectAdded;
+        _todayAlarms += result.AlarmCount;
+        foreach (var notice in result.Notices)
+        {
+            var severity = notice.Status == "異常" ? AppToastSeverity.Error : AppToastSeverity.Warning;
+            AddToast(severity, $"{notice.MachineName} · {notice.Status}",
+                $"溫度 {notice.Temperature:F1}°C　壓力 {notice.Pressure:F1} bar　{notice.OccurredAt:HH:mm:ss}");
+            if (notice.Status == "異常") ShowAlert($"{notice.MachineName} 溫度 {notice.Temperature:F1}°C 發生異常");
+        }
+        foreach (var error in result.DatabaseErrors) ReportDatabaseIssue("儲存產線模擬資料", error);
+        if (result.DatabaseWriteSucceeded && result.DatabaseErrors.Count == 0) ClearDatabaseIssue();
+        _uptimeTicks += Machines.Count(machine => machine.Status is "運轉中" or "警告");
+        RefreshKpis();
+        UpdateWorkOrderActionButtons();
+    }
+
+    private void TickSingleMachineHmi()
+    {
+        double temp = _random.Next(60, 130), pressure = Math.Round(_random.NextDouble() * 9 + 1, 1);
+        double limit = double.TryParse(TempLimitInput.Text, out var parsed) ? parsed : 100;
+        TempValue.Text = temp.ToString("F0"); PressureValue.Text = pressure.ToString("F1");
+        if (_tempValues.Count >= 30) { _tempValues.RemoveAt(0); _timeLabels.RemoveAt(0); }
+        _tempValues.Add(temp); _timeLabels.Add(DateTime.Now.ToString("HH:mm:ss")); XAxes[0].Labels = _timeLabels.ToList();
+        if (temp >= limit)
+        {
+            StatusLight.Fill = Brushes.Red; StatusText.Text = "異常";
+            AddLog($"⚠ 溫度異常：{temp:F0}°C 超過上限 {limit}°C");
+            if (SaveEventLog("ALARM", temp, "機台 A")) _todayAlarms++;
+            if (!_alarmActive)
             {
-                new LineSeries<double>
-                {
-                    Values = _tempValues,
-                    Name = "溫度",
-                    Stroke = new SolidColorPaint(SKColors.OrangeRed, 2),
-                    GeometrySize = 0,
-                    Fill = null
-                }
+                ShowAlert($"機台 A 溫度異常：{temp:F0}°C");
+                AddToast(AppToastSeverity.Error, "機台 A · 異常", $"溫度 {temp:F1}°C　壓力 {pressure:F1} bar　{DateTime.Now:HH:mm:ss}");
+            }
+            _warningActive = false;
+            _alarmActive = true;
+        }
+        else if (temp >= limit - 10)
+        {
+            _alarmActive = false; StatusLight.Fill = Brushes.Yellow; StatusText.Text = "警告";
+            SaveEventLog("WARNING", temp, "機台 A");
+            if (!_warningActive) AddToast(AppToastSeverity.Warning, "機台 A · 警告", $"溫度 {temp:F1}°C　壓力 {pressure:F1} bar　{DateTime.Now:HH:mm:ss}");
+            _warningActive = true;
+        }
+        else { _alarmActive = false; _warningActive = false; StatusLight.Fill = Brushes.LimeGreen; StatusText.Text = "運轉中"; }
+    }
+
+    private void CreateWorkOrder_Click(object sender, RoutedEventArgs e)
+    {
+        Debug.WriteLine("[UI] CreateWorkOrder_Click invoked");
+        try
+        {
+            var no = DialogService.ShowInput(this, "建立工單", "工單號（最多 30 個字元）", $"WO-{DateTime.Now:yyMMdd-HHmmss}",
+                value => value.Trim().Length > 30 ? "工單號最多 30 個字元。" : null);
+            if (no is null) return;
+            no = no.Trim();
+            var product = DialogService.ShowInput(this, "建立工單", "產品名稱（最多 100 個字元）", "產品 A",
+                value => value.Trim().Length > 100 ? "產品名稱最多 100 個字元。" : null);
+            if (product is null) return;
+            product = product.Trim();
+            var qtyText = DialogService.ShowInput(this, "建立工單", "目標數量（正整數）", "100",
+                value => int.TryParse(value, out var parsed) && parsed > 0 ? null : "請輸入大於 0 的整數。");
+            if (qtyText is null) return;
+            int quantity = int.Parse(qtyText);
+            _simulation.CreateWorkOrder(no, product, quantity); ClearDatabaseIssue(); AddLog($"已建立工單 {no}"); RefreshKpis();
+        }
+        catch (Exception ex) { ShowButtonException("建立工單", ex); }
+    }
+    private void StartWorkOrder_Click(object sender, RoutedEventArgs e)
+    {
+        Debug.WriteLine("[UI] StartWorkOrder_Click invoked");
+        try
+        {
+            if (WorkOrderGrid.SelectedItem is not WorkOrderRow row) { DialogService.ShowWarning(this, "尚未選取工單", "請先在列表中選取一張工單"); return; }
+            if (row.Status == "已結束" || row.Status == "已完成") { DialogService.ShowWarning(this, "無法開始工單", "此工單已結束，無法再次開始"); return; }
+            if (row.Status == "生產中") { DialogService.ShowWarning(this, "無法開始工單", "此工單已在生產中"); return; }
+            if (row.Status != "待開始") { DialogService.ShowWarning(this, "無法開始工單", "只有待開始的工單可以開始"); return; }
+            if (!Machines.Any(machine => machine.Status == "待機" && machine.CurrentWorkOrderNo == "—"))
+            {
+                DialogService.ShowWarning(this, "沒有閒置機台", "目前沒有待機中的機台，請稍後再試");
+                return;
+            }
+            if (!DialogService.ShowConfirm(this, "開始工單", $"確定開始工單 {row.WorkOrderNo} 嗎？")) return;
+            if (!_simulation.TryStartWorkOrder(row.WorkOrderNo, out var message)) { DialogService.ShowWarning(this, "無法開始工單", message); return; }
+            ClearDatabaseIssue(); _timer.Start(); AddLog(message); RefreshKpis();
+            WorkOrderGrid.SelectedItem = row;
+            WorkOrderGrid.ScrollIntoView(row);
+            UpdateWorkOrderActionButtons();
+            var machineName = Machines.FirstOrDefault(machine => machine.MachineId == row.MachineId)?.Name ?? row.MachineId ?? "未知機台";
+            machineName = machineName.Replace("機台 ", string.Empty, StringComparison.Ordinal);
+            AddToast(AppToastSeverity.Info, "工單已開始", $"工單 {row.WorkOrderNo} 已開始，指派機台 {machineName}");
+        }
+        catch (Exception ex) { ShowButtonException("啟動工單", ex); }
+    }
+    private void EndWorkOrder_Click(object sender, RoutedEventArgs e)
+    {
+        Debug.WriteLine("[UI] EndWorkOrder_Click invoked");
+        try
+        {
+            if (WorkOrderGrid.SelectedItem is not WorkOrderRow row) { DialogService.ShowWarning(this, "尚未選取工單", "請先在列表中選取一張工單"); return; }
+            if (row.Status != "生產中") { DialogService.ShowWarning(this, "無法結束工單", "只有生產中的工單可以結束"); return; }
+            if (!DialogService.ShowConfirm(this, "結束工單", $"確定手動結束工單 {row.WorkOrderNo} 嗎？")) return;
+            if (!_simulation.EndWorkOrder(row.WorkOrderNo)) { DialogService.ShowWarning(this, "無法結束工單", "只有生產中的工單可以結束"); return; }
+            ClearDatabaseIssue(); AddLog($"工單 {row.WorkOrderNo} 已手動結束"); RefreshKpis(); UpdateWorkOrderActionButtons();
+        }
+        catch (Exception ex) { ShowButtonException("結束工單", ex); }
+    }
+    private void WorkOrderGrid_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => UpdateWorkOrderActionButtons();
+
+    private void UpdateWorkOrderActionButtons()
+    {
+        if (StartWorkOrderButton is null || EndWorkOrderButton is null || WorkOrderGrid is null) return;
+        var row = WorkOrderGrid.SelectedItem as WorkOrderRow;
+        StartWorkOrderButton.IsEnabled = row?.Status == "待開始";
+        StartWorkOrderButton.ToolTip = row is null
+            ? "請先在列表中選取一張工單"
+            : row.Status switch
+            {
+                "待開始" => "開始選取的工單",
+                "生產中" => "此工單已在生產中",
+                "已結束" or "已完成" => "此工單已結束，無法再次開始",
+                _ => "只有待開始的工單可以開始"
             };
+        EndWorkOrderButton.IsEnabled = row?.Status == "生產中";
+        EndWorkOrderButton.ToolTip = row?.Status == "生產中"
+            ? "結束選取的生產中工單"
+            : "只有生產中的工單可以結束";
+    }
+    private void RefreshKpis()
+    {
+        int produced = _totalGood + _totalDefects;
+        TodayProduction.Text = produced.ToString("N0"); AlarmCount.Text = _todayAlarms.ToString("N0");
+        double yield = produced == 0 ? 0 : (double)_totalGood / produced;
+        double availability = _totalTicks == 0 ? 0 : (double)_uptimeTicks / (_totalTicks * Math.Max(1, Machines.Count));
+        var completed = WorkOrders.Sum(x => x.Completed); double performance = _uptimeTicks == 0 ? 0 : Math.Min(1, completed / (double)(_uptimeTicks * 4));
+        YieldValue.Text = $"{yield:P1}"; OeeValue.Text = $"{availability * yield * performance:P1}";
+        MachineSummary.Text = $"{Machines.Count(m => m.Status is "運轉中" or "警告")} 運轉 / {Machines.Count} 台";
+    }
 
-            XAxes = new ObservableCollection<Axis>
-            {
-                new Axis
-                {
-                    Labels = _timeLabels,
-                    LabelsPaint = new SolidColorPaint(SKColors.Gray),
-                    TextSize = 10
-                }
-            };
-
-            YAxes = new ObservableCollection<Axis>
-            {
-                new Axis
-                {
-                    LabelsPaint = new SolidColorPaint(SKColors.Gray),
-                    MinLimit = 0,
-                    MaxLimit = 150
-                }
-            };
-        }
-
-        private void BtnStart_Click(object sender, RoutedEventArgs e)
+    private void LoadDailyStats()
+    {
+        try
         {
-            _isRunning = true;
-            _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            _timer.Tick += OnTimerTick;
-            _timer.Start();
-
-            StatusLight.Fill = new SolidColorBrush(Colors.LimeGreen);
-            StatusText.Text = "運行中";
-            AddLog("系統啟動");
+            if (_dailyDate != DateTime.Today) { _totalTicks = 0; _uptimeTicks = 0; }
+            var stats = _repository.LoadDailyStats(DateTime.Today);
+            _totalGood = stats.GoodQuantity; _totalDefects = stats.DefectQuantity; _todayAlarms = stats.AlarmCount;
+            _dailyDate = DateTime.Today; ClearDatabaseIssue(); RefreshKpis();
         }
+        catch (Exception ex) { ReportDatabaseIssue("載入今日統計", ex); }
+    }
 
-        private void BtnStop_Click(object sender, RoutedEventArgs e)
+    private void BtnSave_Click(object sender, RoutedEventArgs e)
+    {
+        double limit = double.TryParse(TempLimitInput.Text, out var l) ? l : 100;
+        try
         {
-            _isRunning = false;
-            _timer.Stop();
-
-            StatusLight.Fill = new SolidColorBrush(Colors.Gray);
-            StatusText.Text = "待機";
-            AddLog("系統停止");
+            _repository.SaveRecipe("機台 A", limit, 10.0); _simulation.TemperatureLimit = limit; ClearDatabaseIssue(); AddLog($"✅ 配方已儲存：溫度上限 {limit}°C");
+            DialogService.ShowInfo(this, "配方已儲存", $"機台 A 溫度上限已設為 {limit}°C。");
         }
-
-        private void OnTimerTick(object? sender, EventArgs e)
+        catch (Exception ex) { ReportDatabaseIssue("儲存配方", ex, showToast: false); DialogService.ShowError(this, "配方儲存失敗", FriendlyDatabaseMessage(ex)); }
+    }
+    private bool SaveEventLog(string eventType, double value, string machine)
+    {
+        try { _repository.AddEvent(eventType, value, machine, WorkOrders.FirstOrDefault(o => o.Status == "生產中")?.WorkOrderNo); ClearDatabaseIssue(); return true; }
+        catch (Exception ex) { ReportDatabaseIssue("儲存警報事件", ex); return false; }
+    }
+    private void BtnHistory_Click(object sender, RoutedEventArgs e) => new HistoryWindow().Show();
+    private void AddLog(string message) { if (LogList != null) LogList.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] {message}"); }
+    private void LoadLastRecipe()
+    {
+        try
         {
-            double temp = _random.Next(60, 130);
-            double pressure = Math.Round(_random.NextDouble() * 9 + 1, 1);
-            double limit = double.TryParse(TempLimitInput.Text, out var l) ? l : 100;
-
-            TempValue.Text = temp.ToString("F0");
-            PressureValue.Text = pressure.ToString("F1");
-
-            if (_tempValues.Count >= 30)
-            {
-                _tempValues.RemoveAt(0);
-                _timeLabels.RemoveAt(0);
-            }
-            _tempValues.Add(temp);
-            _timeLabels.Add(DateTime.Now.ToString("HH:mm:ss"));
-            XAxes[0].Labels = new List<string>(_timeLabels);
-
-            if (temp >= limit)
-            {
-                StatusLight.Fill = new SolidColorBrush(Colors.Red);
-                StatusText.Text = "異常";
-                AddLog($"⚠ 溫度異常：{temp}°C 超過上限 {limit}°C");
-                SaveEventLog("ALARM", temp);  // 寫入DB
-            }
-            else if (temp >= limit - 10)
-            {
-                StatusLight.Fill = new SolidColorBrush(Colors.Yellow);
-                StatusText.Text = "警告";
-                SaveEventLog("WARNING", temp);  // 寫入DB
-            }
-            else
-            {
-                StatusLight.Fill = new SolidColorBrush(Colors.LimeGreen);
-                StatusText.Text = "運行中";
-            }
+            var limit = _repository.LoadLatestTemperatureLimit();
+            if (limit.HasValue) { TempLimitInput.Text = limit.Value.ToString("G"); _simulation.TemperatureLimit = limit.Value; AddLog($"✅ 已載入上次配方：溫度上限 {limit.Value}°C"); }
         }
+        catch (Exception ex) { ReportDatabaseIssue("載入配方", ex); }
+    }
 
-        private void BtnSave_Click(object sender, RoutedEventArgs e)
+    private void ReportDatabaseIssue(string operation, Exception exception, bool showToast = true)
+    {
+        DatabaseStatusText.Text = "資料庫離線 · 請檢查設定";
+        DatabaseStatusText.Visibility = Visibility.Visible;
+        if (_databaseIssueReported) return;
+        _databaseIssueReported = true;
+        var message = FriendlyDatabaseMessage(exception);
+        AddLog($"{operation}失敗：{message}");
+        if (showToast) AddToast(AppToastSeverity.Error, "資料庫連線失敗", message);
+    }
+
+    private static string FriendlyDatabaseMessage(Exception exception) => exception is DatabaseOperationException
+        ? exception.Message
+        : "資料庫目前無法使用，請檢查 SQL Server 與 appsettings.json 設定。";
+
+    private void ShowButtonException(string operation, Exception exception)
+    {
+        LogException(operation, exception);
+        AddLog($"{operation}失敗：{exception.Message}");
+        if (exception is DatabaseOperationException) ReportDatabaseIssue(operation, exception, showToast: false);
+
+        try
         {
-            double limit = double.TryParse(TempLimitInput.Text, out var l) ? l : 100;
-
-            try
-            {
-                using var conn = new Microsoft.Data.SqlClient.SqlConnection(_connStr);
-                conn.Open();
-                var cmd = new Microsoft.Data.SqlClient.SqlCommand(
-                    "INSERT INTO Recipe (MachineName, TempLimit, PressureLimit) VALUES (@name, @temp, @pressure)",
-                    conn);
-                cmd.Parameters.AddWithValue("@name", "機台A");
-                cmd.Parameters.AddWithValue("@temp", limit);
-                cmd.Parameters.AddWithValue("@pressure", 10.0);
-                cmd.ExecuteNonQuery();
-
-                AddLog($"✅ 配方已儲存：溫度上限 {limit}°C");
-                MessageBox.Show("配方儲存成功！", "儲存", MessageBoxButton.OK);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"儲存失敗：{ex.Message}");
-            }
+            var details = exception is DatabaseOperationException
+                ? exception.Message
+                : $"{exception.Message}\n\n詳細錯誤已寫入 error.log。";
+            DialogService.ShowError(this, $"{operation}失敗", details);
         }
+        catch (Exception dialogException)
+        {
+            LogException("顯示錯誤對話框", dialogException);
+        }
+    }
 
-        private void SaveEventLog(string eventType, double value)
+    private static void LogException(string context, Exception exception)
+    {
+        var entry = $"[{DateTime.Now:O}] {context}{Environment.NewLine}{exception}{Environment.NewLine}{new string('-', 80)}{Environment.NewLine}";
+        Debug.WriteLine(entry);
+        try
         {
-            try
-            {
-                using var conn = new Microsoft.Data.SqlClient.SqlConnection(_connStr);
-                conn.Open();
-                var cmd = new Microsoft.Data.SqlClient.SqlCommand(
-                    "INSERT INTO EventLog (EventType, Value) VALUES (@type, @value)",
-                    conn);
-                cmd.Parameters.AddWithValue("@type", eventType);
-                cmd.Parameters.AddWithValue("@value", value);
-                cmd.ExecuteNonQuery();
-            }
-            catch (Exception ex)
-            {
-                // 暫時改成顯示錯誤，方便診斷
-                Dispatcher.Invoke(() => AddLog($"❌ DB錯誤：{ex.Message}"));
-            }
+            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "error.log"), entry);
         }
-        private void BtnHistory_Click(object sender, RoutedEventArgs e)
+        catch (Exception logException)
         {
-            var historyWindow = new HistoryWindow();
-            historyWindow.Show();
-        } 
+            Debug.WriteLine($"無法寫入 error.log：{logException}");
+        }
+    }
 
-        private void AddLog(string message)
+    private void AddToast(AppToastSeverity severity, string title, string message)
+    {
+        var toast = new AppToast(severity, title, message);
+        if (Toasts.Count >= 5) Toasts.RemoveAt(0);
+        Toasts.Add(toast);
+        var expiry = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        expiry.Tick += (_, _) => { expiry.Stop(); Toasts.Remove(toast); };
+        expiry.Start();
+    }
+
+    private void ClearDatabaseIssue()
+    {
+        _databaseIssueReported = false;
+        DatabaseStatusText.Visibility = Visibility.Collapsed;
+    }
+    private void ShowAlert(string message)
+    {
+        try
         {
-            string entry = $"[{DateTime.Now:HH:mm:ss}] {message}";
-            LogList.Items.Insert(0, entry);
+            _alertIcon.BalloonTipTitle = "HMI 設備警報";
+            _alertIcon.BalloonTipText = message;
+            _alertIcon.BalloonTipIcon = System.Windows.Forms.ToolTipIcon.Warning;
+            _alertIcon.ShowBalloonTip(5000);
         }
-        private void LoadLastRecipe()
-        {
-            try
-            {
-                using var conn = new Microsoft.Data.SqlClient.SqlConnection(_connStr);
-                conn.Open();
-                var cmd = new Microsoft.Data.SqlClient.SqlCommand(
-                    "SELECT TOP 1 TempLimit FROM Recipe ORDER BY SavedAt DESC",
-                    conn);
-                var result = cmd.ExecuteScalar();
-                if (result != null)
-                {
-                    TempLimitInput.Text = result.ToString();
-                    AddLog($"✅ 已載入上次配方：溫度上限 {result}°C");
-                }
-            }
-            catch { }
-        }
+        catch (Exception ex) { LogException("顯示 Windows 警報", ex); }
     }
 }

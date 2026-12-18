@@ -1,0 +1,76 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Globalization;
+using System.Windows.Data;
+using System.Windows.Media;
+using MaterialDesignThemes.Wpf;
+using Brush = System.Windows.Media.Brush;
+
+namespace HMI_Dashboard;
+
+public sealed class MachineCard : INotifyPropertyChanged
+{
+    public string MachineId { get; set; } = "";
+    public string Name { get; set; } = "";
+    private string _status = "待機"; public string Status { get => _status; set { _status = value; Changed(); } }
+    private double _temperature; public double Temperature { get => _temperature; set { _temperature = value; Changed(); } }
+    private double _pressure; public double Pressure { get => _pressure; set { _pressure = value; Changed(); } }
+    private string _currentWorkOrderNo = "—"; public string CurrentWorkOrderNo { get => _currentWorkOrderNo; set { _currentWorkOrderNo = value; Changed(); } }
+    public bool WarningActive { get; set; }
+    public int RecoverySeconds { get; set; }
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+public sealed class WorkOrderRow : INotifyPropertyChanged
+{
+    public string WorkOrderNo { get; set; } = "";
+    public string Product { get; set; } = "";
+    public int TargetQuantity { get; set; }
+    private string _status = ""; public string Status { get => _status; set { _status = value; Changed(); } }
+    private string? _machineId; public string? MachineId { get => _machineId; set { _machineId = value; Changed(); } }
+    private int _completed; public int Completed { get => _completed; set { _completed = value; Changed(); Changed(nameof(Progress)); } }
+    private int _goodQuantity; public int GoodQuantity { get => _goodQuantity; set { _goodQuantity = value; Changed(); } }
+    private int _defectQuantity; public int DefectQuantity { get => _defectQuantity; set { _defectQuantity = value; Changed(); } }
+    public DateTime? StartedAt { get; set; }
+    public DateTime? EndedAt { get; set; }
+    public double Progress => TargetQuantity == 0 ? 0 : Math.Min(100, Completed * 100.0 / TargetQuantity);
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+public sealed class StatusToBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value?.ToString() switch
+    {
+        "運轉" or "運轉中" or "正常" or "運行中" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(34, 197, 94)),
+        "警告" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(250, 204, 21)),
+        "待機" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(156, 163, 175)),
+        "異常" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(239, 68, 68)),
+        _ => new SolidColorBrush(System.Windows.Media.Color.FromRgb(156, 163, 175))
+    };
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => throw new NotSupportedException();
+}
+
+public enum AppToastSeverity { Info, Warning, Error }
+
+public sealed class AppToast
+{
+    public string Title { get; }
+    public string Message { get; }
+    public Brush AccentBrush { get; }
+    public PackIconKind Icon { get; }
+
+    public AppToast(AppToastSeverity severity, string title, string message)
+    {
+        Title = title;
+        Message = message;
+        (AccentBrush, Icon) = severity switch
+        {
+            AppToastSeverity.Warning => ((Brush)System.Windows.Application.Current.FindResource("ToastWarningBrush"), PackIconKind.AlertOutline),
+            AppToastSeverity.Error => ((Brush)System.Windows.Application.Current.FindResource("ToastErrorBrush"), PackIconKind.AlertCircleOutline),
+            _ => ((Brush)System.Windows.Application.Current.FindResource("ToastBlueBrush"), PackIconKind.InformationOutline)
+        };
+    }
+}

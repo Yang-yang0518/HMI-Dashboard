@@ -1,0 +1,46 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+                    xmlns:local="clr-namespace:HMI_Dashboard">
+    <Color x:Key="ToastSurfaceColor">#FF1F2937</Color>
+    <Color x:Key="ToastMutedColor">#FF9CA3AF</Color>
+    <Color x:Key="ToastBorderColor">#FF3C4B5F</Color>
+    <Color x:Key="ToastBlueColor">#FF38BDF8</Color>
+    <Color x:Key="ToastWarningColor">#FFFACC15</Color>
+    <Color x:Key="ToastErrorColor">#FFEF4444</Color>
+    <SolidColorBrush x:Key="ToastSurfaceBrush" Color="{StaticResource ToastSurfaceColor}" />
+    <SolidColorBrush x:Key="ToastMutedBrush" Color="{StaticResource ToastMutedColor}" />
+    <SolidColorBrush x:Key="ToastBorderBrush" Color="{StaticResource ToastBorderColor}" />
+    <SolidColorBrush x:Key="ToastBlueBrush" Color="{StaticResource ToastBlueColor}" />
+    <SolidColorBrush x:Key="ToastWarningBrush" Color="{StaticResource ToastWarningColor}" />
+    <SolidColorBrush x:Key="ToastErrorBrush" Color="{StaticResource ToastErrorColor}" />
+
+    <DataTemplate x:Key="AppToastItemTemplate" DataType="{x:Type local:AppToast}">
+        <Border Background="{StaticResource ToastSurfaceBrush}" BorderBrush="{StaticResource ToastBorderBrush}"
+                BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,10" Width="370"
+                Opacity="0" RenderTransformOrigin="0.5,0.5">
+            <Border.RenderTransform><TranslateTransform X="32" /></Border.RenderTransform>
+            <Border.Triggers>
+                <EventTrigger RoutedEvent="FrameworkElement.Loaded">
+                    <BeginStoryboard>
+                        <Storyboard>
+                            <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.22" />
+                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" From="32" To="0" Duration="0:0:0.22" />
+                        </Storyboard>
+                    </BeginStoryboard>
+                </EventTrigger>
+            </Border.Triggers>
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="4"/><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Border Background="{Binding AccentBrush}" CornerRadius="2" Margin="0,1,0,1" />
+                <materialDesign:PackIcon Grid.Column="1" Kind="{Binding Icon}" Foreground="{Binding AccentBrush}"
+                                         Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="6,1,6,0" />
+                <StackPanel Grid.Column="2" Margin="8,0,2,0">
+                    <TextBlock Text="{Binding Title}" Foreground="White" FontWeight="SemiBold" FontSize="14" />
+                    <TextBlock Text="{Binding Message}" Foreground="{StaticResource ToastMutedBrush}" FontSize="12"
+                               TextWrapping="Wrap" Margin="0,4,0,0" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </DataTemplate>
+</ResourceDictionary>
