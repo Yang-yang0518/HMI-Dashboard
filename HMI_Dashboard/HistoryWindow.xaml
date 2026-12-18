@@ -1,67 +1,94 @@
-﻿<Window x:Class="HMI_Dashboard.HistoryWindow"
+<Window x:Class="HMI_Dashboard.HistoryWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="MES 歷史查詢" Height="600" Width="1100"
-        MinHeight="450" MinWidth="760" Background="{StaticResource SurfaceBrush}" Style="{StaticResource MaterialDesignWindow}">
-
+        Title="MES 歷史查詢" Height="680" Width="1180"
+        MinHeight="500" MinWidth="820" Background="{StaticResource SurfaceBrush}" Style="{StaticResource MaterialDesignWindow}">
     <Grid Margin="15">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
+        <TabControl>
+            <TabItem Header="警報事件" Padding="16,8">
+                <Grid Margin="8">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <WrapPanel Grid.Row="0" VerticalAlignment="Center">
+                        <TextBlock Text="開始日期：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <DatePicker x:Name="StartDate" Width="130" Margin="0,0,15,0"/>
+                        <TextBlock Text="結束日期：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <DatePicker x:Name="EndDate" Width="130" Margin="0,0,15,0"/>
+                        <TextBlock Text="機台：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <ComboBox x:Name="MachineFilter" Width="125" Margin="0,0,12,0"/>
+                        <TextBlock Text="工單：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <ComboBox x:Name="WorkOrderFilter" Width="145" Margin="0,0,12,0"/>
+                        <Button x:Name="BtnQuery" Content="🔍 查詢" Padding="15,5" Margin="0,0,10,0" Click="BtnQuery_Click"/>
+                        <Button x:Name="BtnExport" Content="📥 匯出 CSV" Padding="15,5" Click="BtnExport_Click"/>
+                    </WrapPanel>
+                    <DataGrid Grid.Row="1" x:Name="ResultGrid" Background="{StaticResource CardBrush}" Foreground="White"
+                              RowBackground="{StaticResource CardBrush}" AlternatingRowBackground="{StaticResource RaisedBrush}"
+                              GridLinesVisibility="Horizontal" BorderThickness="0" ColumnHeaderHeight="35"
+                              AutoGenerateColumns="False" IsReadOnly="True" Margin="0,10">
+                        <DataGrid.ColumnHeaderStyle>
+                            <Style TargetType="DataGridColumnHeader">
+                                <Setter Property="Background" Value="#3A3A4E"/>
+                                <Setter Property="Foreground" Value="#AAA"/>
+                                <Setter Property="Padding" Value="10,0"/>
+                            </Style>
+                        </DataGrid.ColumnHeaderStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="編號" Binding="{Binding Id}" Width="60"/>
+                            <DataGridTextColumn Header="事件類型" Binding="{Binding EventType}" Width="100"/>
+                            <DataGridTextColumn Header="溫度數值 (°C)" Binding="{Binding Value}" Width="120"/>
+                            <DataGridTextColumn Header="發生時間" Binding="{Binding OccurredAt}" Width="*"/>
+                            <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="100"/>
+                            <DataGridTextColumn Header="工單" Binding="{Binding WorkOrderNo}" Width="120"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="SummaryText" Foreground="#AAA" FontSize="13" Text="請選擇日期範圍後按查詢"/>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
 
-        <!-- 查詢條件列 -->
-        <WrapPanel Grid.Row="0" VerticalAlignment="Center">
-            <TextBlock Text="開始日期：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
-            <DatePicker x:Name="StartDate" Width="130" Margin="0,0,15,0"/>
-
-            <TextBlock Text="結束日期：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
-            <DatePicker x:Name="EndDate" Width="130" Margin="0,0,15,0"/>
-
-            <TextBlock Text="機台：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
-            <ComboBox x:Name="MachineFilter" Width="125" Margin="0,0,12,0"/>
-            <TextBlock Text="工單：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
-            <ComboBox x:Name="WorkOrderFilter" Width="145" Margin="0,0,12,0"/>
-
-            <Button x:Name="BtnQuery" Content="🔍 查詢"
-                    Padding="15,5" Margin="0,0,10,0"
-                    Click="BtnQuery_Click"/>
-
-            <Button x:Name="BtnExport" Content="📥 匯出 CSV"
-                    Padding="15,5"
-                    Click="BtnExport_Click"/>
-        </WrapPanel>
-
-        <!-- 資料表格 -->
-        <DataGrid Grid.Row="1" x:Name="ResultGrid"
-                  Background="{StaticResource CardBrush}" Foreground="White"
-                  RowBackground="{StaticResource CardBrush}" AlternatingRowBackground="{StaticResource RaisedBrush}"
-                  GridLinesVisibility="Horizontal" BorderThickness="0"
-                  ColumnHeaderHeight="35" AutoGenerateColumns="False"
-                  IsReadOnly="True" Margin="0,10">
-            <DataGrid.ColumnHeaderStyle>
-                <Style TargetType="DataGridColumnHeader">
-                    <Setter Property="Background" Value="#3A3A4E"/>
-                    <Setter Property="Foreground" Value="#AAA"/>
-                    <Setter Property="Padding" Value="10,0"/>
-                </Style>
-            </DataGrid.ColumnHeaderStyle>
-            <DataGrid.Columns>
-                <DataGridTextColumn Header="編號" Binding="{Binding Id}" Width="60"/>
-                <DataGridTextColumn Header="事件類型" Binding="{Binding EventType}" Width="100"/>
-                <DataGridTextColumn Header="溫度數值 (°C)" Binding="{Binding Value}" Width="120"/>
-                <DataGridTextColumn Header="發生時間" Binding="{Binding OccurredAt}" Width="*"/>
-                <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="100"/>
-                <DataGridTextColumn Header="工單" Binding="{Binding WorkOrderNo}" Width="120"/>
-            </DataGrid.Columns>
-        </DataGrid>
-
-        <!-- 底部統計 -->
-        <StackPanel Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center">
-            <TextBlock x:Name="SummaryText" 
-                       Foreground="#AAA" FontSize="13"
-                       Text="請選擇日期範圍後按查詢"/>
-        </StackPanel>
+            <TabItem Header="生產紀錄" Padding="16,8">
+                <Grid Margin="8">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <WrapPanel Grid.Row="0" VerticalAlignment="Center">
+                        <TextBlock Text="開始日期：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <DatePicker x:Name="ProductionStartDate" Width="130" Margin="0,0,15,0"/>
+                        <TextBlock Text="結束日期：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <DatePicker x:Name="ProductionEndDate" Width="130" Margin="0,0,15,0"/>
+                        <TextBlock Text="機台：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <ComboBox x:Name="ProductionMachineFilter" Width="125" Margin="0,0,12,0"/>
+                        <TextBlock Text="工單：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <ComboBox x:Name="ProductionWorkOrderFilter" Width="145" Margin="0,0,12,0"/>
+                        <Button x:Name="BtnProductionQuery" Content="🔍 查詢" Padding="15,5" Margin="0,0,10,0" Click="BtnProductionQuery_Click"/>
+                        <Button x:Name="BtnProductionExport" Content="📥 匯出 CSV" Padding="15,5" Click="BtnProductionExport_Click"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="ProductionNoDataText" Grid.Row="1" Text="此範圍內沒有生產紀錄" Foreground="{StaticResource MutedBrush}"
+                               Margin="2,10,0,0" Visibility="Collapsed"/>
+                    <DataGrid Grid.Row="2" x:Name="ProductionResultGrid" Background="{StaticResource CardBrush}" Foreground="White"
+                              RowBackground="{StaticResource CardBrush}" AlternatingRowBackground="{StaticResource RaisedBrush}"
+                              GridLinesVisibility="Horizontal" BorderThickness="0" ColumnHeaderHeight="35"
+                              AutoGenerateColumns="False" IsReadOnly="True" Margin="0,10">
+                        <DataGrid.ColumnHeaderStyle>
+                            <Style TargetType="DataGridColumnHeader">
+                                <Setter Property="Background" Value="#3A3A4E"/>
+                                <Setter Property="Foreground" Value="#AAA"/>
+                                <Setter Property="Padding" Value="10,0"/>
+                            </Style>
+                        </DataGrid.ColumnHeaderStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="編號" Binding="{Binding Id}" Width="70"/>
+                            <DataGridTextColumn Header="工單號" Binding="{Binding WorkOrderNo}" Width="150"/>
+                            <DataGridTextColumn Header="產品" Binding="{Binding Product}" Width="*"/>
+                            <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="110"/>
+                            <DataGridTextColumn Header="良品" Binding="{Binding GoodQuantity}" Width="90"/>
+                            <DataGridTextColumn Header="不良" Binding="{Binding DefectQuantity}" Width="90"/>
+                            <DataGridTextColumn Header="良率" Binding="{Binding Yield}" Width="100"/>
+                            <DataGridTextColumn Header="記錄時間" Binding="{Binding RecordedAt, StringFormat={}{0:yyyy-MM-dd HH:mm:ss}}" Width="180"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <TextBlock Grid.Row="3" x:Name="ProductionSummaryText" Foreground="#AAA" FontSize="13"
+                               VerticalAlignment="Center" Text="共 0 筆　｜　總良品：0　總不良：0　整體良率：—"/>
+                </Grid>
+            </TabItem>
+        </TabControl>
     </Grid>
 </Window>

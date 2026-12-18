@@ -193,6 +193,42 @@ public sealed class HmiRepository
         return new HistoryFilterOptions(machines, workOrders);
     });
 
+    public HistoryFilterOptions LoadProductionFilterOptions() => RunResult<HistoryFilterOptions>(() =>
+    {
+        using var connection = DatabaseService.OpenConnection();
+        var machines = new List<string>();
+        using (var command = new SqlCommand("SELECT DISTINCT MachineName FROM dbo.ProductionRecord ORDER BY MachineName", connection))
+        using (var reader = command.ExecuteReader())
+            while (reader.Read()) machines.Add(reader.GetString(0));
+
+        var workOrders = new List<string>();
+        using (var command = new SqlCommand("SELECT WorkOrderNo FROM dbo.WorkOrder ORDER BY WorkOrderNo DESC", connection))
+        using (var reader = command.ExecuteReader())
+            while (reader.Read()) workOrders.Add(reader.GetString(0));
+        return new HistoryFilterOptions(machines, workOrders);
+    });
+
+    public DataTable QueryProductionHistory(DateTime start, DateTime endExclusive, string? machine, string? workOrder) => RunResult<DataTable>(() =>
+    {
+        const string sql = @"SELECT p.Id,p.WorkOrderNo,w.Product,p.MachineName,p.GoodQuantity,p.DefectQuantity,p.RecordedAt
+            FROM dbo.ProductionRecord AS p
+            INNER JOIN dbo.WorkOrder AS w ON w.WorkOrderNo=p.WorkOrderNo
+            WHERE p.RecordedAt>=@start AND p.RecordedAt<@end
+              AND (@machine IS NULL OR p.MachineName=@machine)
+              AND (@workOrder IS NULL OR p.WorkOrderNo=@workOrder)
+            ORDER BY p.RecordedAt DESC,p.Id DESC";
+        using var connection = DatabaseService.OpenConnection();
+        using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add("@start", SqlDbType.DateTime2).Value = start;
+        command.Parameters.Add("@end", SqlDbType.DateTime2).Value = endExclusive;
+        command.Parameters.Add("@machine", SqlDbType.NVarChar, 50).Value = (object?)machine ?? DBNull.Value;
+        command.Parameters.Add("@workOrder", SqlDbType.NVarChar, 30).Value = (object?)workOrder ?? DBNull.Value;
+        var table = new DataTable();
+        using var adapter = new SqlDataAdapter(command);
+        adapter.Fill(table);
+        return table;
+    });
+
     public DataTable QueryHistory(DateTime start, DateTime endExclusive, string? machine, string? workOrder) => RunResult<DataTable>(() =>
     {
         const string sql = @"SELECT Id,EventType,Value,OccurredAt,MachineName,WorkOrderNo

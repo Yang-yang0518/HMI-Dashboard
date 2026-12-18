@@ -306,7 +306,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static void LogException(string context, Exception exception)
+    internal static void LogException(string context, Exception exception)
     {
         var entry = $"[{DateTime.Now:O}] {context}{Environment.NewLine}{exception}{Environment.NewLine}{new string('-', 80)}{Environment.NewLine}";
         Debug.WriteLine(entry);
