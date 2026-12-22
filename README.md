@@ -165,21 +165,11 @@ HMI-Dashboard/
 └─ HMI_Dashboard.sln
 ```
 
-
-
-
-
-### 單機 HMI（初版畫面）
-<img width="1107" height="745" alt="HMI 實作" src="https://github.com/user-attachments/assets/07754ade-6c6e-48a4-bfd2-3a6987c107dc" />
-<img width="971" height="526" alt="HMI歷史查詢" src="https://github.com/user-attachments/assets/f427b695-86df-403d-b184-69d8f92b25dc" />
-<img width="967" height="607" alt="HMI 匯出CSV" src="https://github.com/user-attachments/assets/fa875f46-7491-4043-82b8-f3591dad9bbd" />
-<img width="1733" height="852" alt="HMI 異常系統通知" src="https://github.com/user-attachments/assets/392cdc9e-f4aa-4f9d-a093-0155a69ac289" />
-
-
 ## 畫面截圖
 
 ### 產線總覽：工單運轉中
 機台 A 運轉中並指派工單，KPI 卡片、工單進度條與良品／不良數即時更新。
+
 <img src="docs/images/01-overview-running.png" alt="產線總覽" width="900" />
 
 ### 建立工單
@@ -187,6 +177,7 @@ HMI-Dashboard/
 
 ### 單機 HMI 與異常通知
 溫度折線圖、狀態燈與事件記錄，警告與異常會在右上角跳出 Toast 通知。
+
 <img src="docs/images/03-single-hmi-toast.png" alt="單機 HMI 與 Toast 通知" width="900" />
 
 ### 歷史查詢：警報事件
@@ -194,10 +185,12 @@ HMI-Dashboard/
 
 ### 歷史查詢：生產紀錄
 依工單、機台與日期查詢，並統計總良品、總不良與整體良率。
+
 <img src="docs/images/05-history-production.png" alt="歷史查詢 生產紀錄" width="900" />
 
 ### CSV 匯出
 <img src="docs/images/06-csv-export.png" alt="CSV 匯出完成" width="900" />
 
 匯出的 CSV 以 Excel 開啟，中文顯示正常：
+
 <img src="docs/images/07-csv-excel.png" alt="CSV 以 Excel 開啟" width="520" />
