@@ -12,9 +12,13 @@ public partial class HistoryWindow : Window
     private readonly HmiRepository _repository = new();
     private DataTable _currentData = new();
     private DataTable _productionData = new();
+    private DataTable _lots = new();
+    private int _traceRequest;
+    private readonly string? _initialWorkOrder;
 
-    public HistoryWindow()
+    public HistoryWindow(string? workOrder = null)
     {
+        _initialWorkOrder = workOrder;
         InitializeComponent();
         StartDate.SelectedDate = ProductionStartDate.SelectedDate = DateTime.Today;
         EndDate.SelectedDate = ProductionEndDate.SelectedDate = DateTime.Today;
@@ -45,6 +49,12 @@ public partial class HistoryWindow : Window
             ProductionMachineFilter.SelectedIndex = ProductionWorkOrderFilter.SelectedIndex = 0;
 
             await Task.WhenAll(QueryAlarmHistoryAsync(), QueryProductionHistoryAsync());
+            if (_initialWorkOrder is not null)
+            {
+                LotSearch.Text = _initialWorkOrder;
+                LotTraceTab.IsSelected = true;
+            }
+            await QueryLotsAsync();
         }
         catch (Exception ex)
         {
@@ -96,7 +106,8 @@ public partial class HistoryWindow : Window
         {
             var machine = ProductionMachineFilter.SelectedIndex <= 0 ? null : ProductionMachineFilter.SelectedItem?.ToString();
             var workOrder = ProductionWorkOrderFilter.SelectedIndex <= 0 ? null : ProductionWorkOrderFilter.SelectedItem?.ToString();
-            var data = await Task.Run(() => _repository.QueryProductionHistory(start, endExclusive, machine, workOrder));
+            var lot = string.IsNullOrWhiteSpace(ProductionLotFilter.Text) ? null : ProductionLotFilter.Text.Trim();
+            var data = await Task.Run(() => _repository.QueryProductionHistory(start, endExclusive, machine, workOrder, lot));
             AddProductionYieldColumn(data);
             _productionData = data;
             ProductionResultGrid.ItemsSource = data.DefaultView;
@@ -171,9 +182,9 @@ public partial class HistoryWindow : Window
         try
         {
             using var writer = new StreamWriter(dialog.FileName, false, Encoding.UTF8);
-            writer.WriteLine("編號,事件類型,溫度數值,發生時間,機台,工單");
+            writer.WriteLine("編號,事件類型,溫度數值,發生時間,機台,工單,批號");
             foreach (DataRow row in _currentData.Rows)
-                writer.WriteLine(string.Join(",", new[] { row["Id"], row["EventType"], row["Value"], row["OccurredAt"], row["MachineName"], row["WorkOrderNo"] }.Select(Csv)));
+                writer.WriteLine(string.Join(",", new[] { row["Id"], row["EventType"], row["Value"], row["OccurredAt"], row["MachineName"], row["WorkOrderNo"], row["LotNo"] }.Select(Csv)));
             DialogService.ShowInfo(this, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
         }
         catch (Exception ex)
@@ -202,12 +213,12 @@ public partial class HistoryWindow : Window
         try
         {
             using var writer = new StreamWriter(dialog.FileName, false, new UTF8Encoding(true));
-            writer.WriteLine("編號,工單號,產品,機台,良品,不良,良率,記錄時間");
+            writer.WriteLine("編號,工單號,批號,產品,機台,良品,不良,良率,記錄時間");
             foreach (DataRow row in _productionData.Rows)
             {
                 var values = new object[]
                 {
-                    row["Id"], row["WorkOrderNo"], row["Product"], row["MachineName"],
+                    row["Id"], row["WorkOrderNo"], row["LotNo"], row["Product"], row["MachineName"],
                     row["GoodQuantity"], row["DefectQuantity"], row["Yield"],
                     Convert.ToDateTime(row["RecordedAt"]).ToString("yyyy-MM-dd HH:mm:ss")
                 };
@@ -220,6 +231,111 @@ public partial class HistoryWindow : Window
             MainWindow.LogException("匯出生產紀錄 CSV", ex);
             DialogService.ShowError(this, "CSV 匯出失敗", ex.Message);
         }
+    }
+
+    private async void LotQuery_Click(object sender, RoutedEventArgs e) => await QueryLotsAsync();
+
+    private async Task QueryLotsAsync()
+    {
+        LotQueryButton.IsEnabled = false;
+        LotQueryButton.Content = "查詢中…";
+        try
+        {
+            var search = LotSearch.Text.Trim();
+            var data = await Task.Run(() => _repository.QueryLots(search));
+            _lots = data;
+            LotGrid.ItemsSource = data.DefaultView;
+            if (data.Rows.Count > 0) LotGrid.SelectedIndex = 0;
+            else ClearLotDetails("此搜尋條件沒有批號");
+        }
+        catch (Exception ex)
+        {
+            MainWindow.LogException("查詢批號", ex);
+            DialogService.ShowError(this, "批號查詢失敗", FriendlyDatabaseMessage(ex));
+        }
+        finally { LotQueryButton.Content = "查詢"; LotQueryButton.IsEnabled = true; }
+    }
+
+    private void ClearLotDetails(string message)
+    {
+        _traceRequest++;
+        LotSummary.Text = message;
+        ReasonGrid.ItemsSource = LotEventGrid.ItemsSource = LotProductionGrid.ItemsSource = null;
+    }
+
+    private async void LotGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (LotGrid.SelectedItem is not DataRowView row) { ClearLotDetails("請選取批號查看詳情"); return; }
+        var request = ++_traceRequest;
+        var lotNo = row["LotNo"].ToString()!;
+        var total = Convert.ToInt64(row["GoodQuantity"]) + Convert.ToInt64(row["DefectQuantity"]);
+        var yield = total == 0 ? "—" : (Convert.ToDouble(row["GoodQuantity"]) / total).ToString("P1");
+        string end = row["EndedAt"] == DBNull.Value ? "—" : Convert.ToDateTime(row["EndedAt"]).ToString("yyyy-MM-dd HH:mm:ss");
+        LotSummary.Text = $"批號 {lotNo}　｜　工單 {row["WorkOrderNo"]}　｜　產品 {row["Product"]}　｜　機台 {row["MachineName"]}\n開始 {Convert.ToDateTime(row["StartedAt"]):yyyy-MM-dd HH:mm:ss}　｜　結束 {end}　｜　良率 {yield}";
+        ReasonGrid.ItemsSource = LotEventGrid.ItemsSource = LotProductionGrid.ItemsSource = null;
+        try
+        {
+            var details = await Task.Run(() => _repository.LoadLotTrace(lotNo));
+            if (request != _traceRequest) return;
+            ReasonGrid.ItemsSource = details.Reasons.DefaultView;
+            LotEventGrid.ItemsSource = details.Events.DefaultView;
+            LotProductionGrid.ItemsSource = details.Production.DefaultView;
+        }
+        catch (Exception ex)
+        {
+            MainWindow.LogException("載入批號詳情", ex);
+            if (request == _traceRequest) DialogService.ShowError(this, "批號詳情載入失敗", FriendlyDatabaseMessage(ex));
+        }
+    }
+
+    private async void LotExport_Click(object sender, RoutedEventArgs e)
+    {
+        if (_lots.Rows.Count == 0) { DialogService.ShowWarning(this, "沒有可匯出的資料", "請先查詢批號。"); return; }
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = $"LotTrace_{DateTime.Now:yyyyMMdd_HHmmss}.csv",
+            DefaultExt = ".csv", Filter = "CSV 檔案|*.csv"
+        };
+        if (dialog.ShowDialog() != true) return;
+        LotExportButton.IsEnabled = false;
+        try
+        {
+            var snapshot = _lots.Copy();
+            await Task.Run(() =>
+            {
+                using var writer = new StreamWriter(dialog.FileName, false, new UTF8Encoding(true));
+                writer.WriteLine("批號摘要");
+                writer.WriteLine("批號,工單,產品,機台,開始,結束,良品,不良,良率,狀態");
+                foreach (DataRow row in snapshot.Rows)
+                {
+                    var total = Convert.ToInt64(row["GoodQuantity"]) + Convert.ToInt64(row["DefectQuantity"]);
+                    var yield = total == 0 ? "—" : (Convert.ToDouble(row["GoodQuantity"]) / total).ToString("P1");
+                    writer.WriteLine(string.Join(",", new object[] { row["LotNo"], row["WorkOrderNo"], row["Product"], row["MachineName"],
+                        row["StartedAt"], row["EndedAt"], row["GoodQuantity"], row["DefectQuantity"], yield, row["Status"] }.Select(Csv)));
+                }
+                var details = snapshot.AsEnumerable().Select(row => (Lot: row["LotNo"].ToString()!, Details: _repository.LoadLotTrace(row["LotNo"].ToString()!))).ToList();
+                writer.WriteLine();
+                writer.WriteLine("不良原因");
+                writer.WriteLine("批號,代碼,原因,數量,占比");
+                foreach (var entry in details)
+                    foreach (DataRow row in entry.Details.Reasons.Rows)
+                        writer.WriteLine(string.Join(",", new object[] { entry.Lot, row["ReasonCode"], row["ReasonName"], row["Quantity"],
+                            Convert.ToDouble(row["Share"]).ToString("P1") }.Select(Csv)));
+                writer.WriteLine();
+                writer.WriteLine("警報與警告");
+                writer.WriteLine("批號,類型,數值,機台,時間");
+                foreach (var entry in details)
+                    foreach (DataRow row in entry.Details.Events.Rows)
+                        writer.WriteLine(string.Join(",", new object[] { entry.Lot, row["EventType"], row["Value"], row["MachineName"], row["OccurredAt"] }.Select(Csv)));
+            });
+            DialogService.ShowInfo(this, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
+        }
+        catch (Exception ex)
+        {
+            MainWindow.LogException("匯出批號追溯", ex);
+            DialogService.ShowError(this, "批號追溯匯出失敗", ex.Message);
+        }
+        finally { LotExportButton.IsEnabled = true; }
     }
 
     private static string Csv(object value) => $"\"{(value == DBNull.Value ? "" : value.ToString())?.Replace("\"", "\"\"")}\"";

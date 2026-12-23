@@ -118,7 +118,8 @@ public sealed class MasterDataView : Wpf.UserControl
             if (!updated)
             {
                 DialogService.ShowWarning(owner, "無法變更狀態", page.Kind == MasterDataKind.Machine && row.IsActive
-                    ? "機台正在生產中，無法停用。" : "資料已變更，請重新整理後再試。");
+                    ? "機台正在生產中，無法停用。" : page.Kind == MasterDataKind.DefectReason && row.IsActive
+                        ? "請至少保留一個啟用的不良原因。" : "資料已變更，請重新整理後再試。");
                 return;
             }
             MasterDataChanged?.Invoke(this, EventArgs.Empty);

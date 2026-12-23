@@ -6,6 +6,7 @@ namespace HMI_Dashboard;
 public sealed class ProductionSimulationService
 {
     public const int NominalUnitsPerSecond = 4;
+    public const int LotSize = 50;
     public const int ProductionRecordFlushIntervalSeconds = 5;
     public const double SimulatedFaultProbabilityPerMachineSecond = 0.002;
     private const int AlarmRecoverySeconds = 10;
@@ -14,6 +15,8 @@ public sealed class ProductionSimulationService
     private readonly HmiRepository _repository;
     private readonly Random _random = new();
     private readonly Dictionary<string, ProductionBuffer> _buffers = new();
+    private readonly Dictionary<string, LotInfo> _lots = new();
+    private IReadOnlyList<MasterDataRow> _reasons = Array.Empty<MasterDataRow>();
     private int _elapsedSeconds;
 
     public ObservableCollection<MachineCard> Machines { get; } = new();
@@ -25,6 +28,12 @@ public sealed class ProductionSimulationService
     {
         _repository = repository ?? new HmiRepository();
     }
+
+    public void ApplyDefectReasons(IReadOnlyList<MasterDataRow> reasons) =>
+        _reasons = reasons.Where(reason => reason.IsActive).ToList();
+
+    public string? CurrentLot(string? machineId) =>
+        machineId is not null && _lots.TryGetValue(machineId, out var lot) ? lot.LotNo : null;
 
     public void ApplyMachines(IReadOnlyList<MasterDataRow> definitions)
     {
@@ -58,6 +67,7 @@ public sealed class ProductionSimulationService
     public void LoadState(IReadOnlyList<MasterDataRow> machines, IReadOnlyList<WorkOrderRow> rows)
     {
         ApplyMachines(machines);
+        _lots.Clear();
         WorkOrders.Clear();
         foreach (var row in rows) WorkOrders.Add(row);
         foreach (var machine in Machines) SetIdle(machine);
@@ -74,6 +84,8 @@ public sealed class ProductionSimulationService
                 order.MachineId = machine.MachineId;
             }
             Assign(machine, order);
+            var lot = _repository.RecoverLot(order.WorkOrderNo, machine.MachineId, order.TargetQuantity - order.Completed, LotSize);
+            if (lot is not null) _lots[machine.MachineId] = lot;
         }
     }
 
@@ -84,9 +96,12 @@ public sealed class ProductionSimulationService
         if (order.Status is "已結束" or "已完成") { message = "此工單已結束，無法再次開始"; return false; }
         if (order.Status == "生產中") { message = "此工單已在生產中"; return false; }
         if (order.Status != "待開始") { message = "只有待開始的工單可以開始"; return false; }
+        if (_reasons.Count == 0) { message = "請先啟用至少一個不良原因。"; return false; }
+        if (order.Completed >= order.TargetQuantity) { message = "工單產量已達目標，無法開始。"; return false; }
         var machine = Machines.FirstOrDefault(item => item.Status == "待機" && item.CurrentWorkOrderNo == "—");
         if (machine is null) { message = "目前沒有待機中的機台，請稍後再試"; return false; }
-        if (!_repository.TryStartWorkOrder(order.WorkOrderNo, machine.MachineId))
+        var lot = _repository.TryStartWorkOrder(order.WorkOrderNo, machine.MachineId, Math.Min(LotSize, order.TargetQuantity - order.Completed));
+        if (lot is null)
         {
             message = "工單或機台狀態已變更，請重新整理後再試。";
             return false;
@@ -96,6 +111,7 @@ public sealed class ProductionSimulationService
         order.Status = "生產中";
         order.StartedAt ??= DateTime.Now;
         order.EndedAt = null;
+        _lots[machine.MachineId] = lot;
         Assign(machine, order);
         message = $"工單 {order.WorkOrderNo} 已指派至 {machine.Name} 並開始生產。";
         return true;
@@ -119,11 +135,13 @@ public sealed class ProductionSimulationService
         var order = WorkOrders.FirstOrDefault(item => item.WorkOrderNo == workOrderNo && item.Status == "生產中");
         if (order is null) return false;
         var machine = Machines.FirstOrDefault(item => item.MachineId == order.MachineId);
-        if (machine is not null) Flush(machine, order);
-        if (!_repository.FinishWorkOrder(order.WorkOrderNo, "已結束")) return false;
-        order.Status = "已結束";
+        if (machine is not null && _lots.TryGetValue(machine.MachineId, out var lot))
+            SaveLot(machine, lot, order.Completed >= order.TargetQuantity ? "已完成" : "已中止",
+                order.Completed >= order.TargetQuantity ? "已完成" : "已結束");
+        else if (!_repository.FinishWorkOrder(order.WorkOrderNo, "已結束")) return false;
+        order.Status = order.Completed >= order.TargetQuantity ? "已完成" : "已結束";
         order.EndedAt = DateTime.Now;
-        if (machine is not null) SetIdle(machine);
+        if (machine is not null) { _lots.Remove(machine.MachineId); SetIdle(machine); }
         return true;
     }
 
@@ -160,6 +178,13 @@ public sealed class ProductionSimulationService
                 TryComplete(order, machine, result, errors);
                 continue;
             }
+            if (!_lots.TryGetValue(machine.MachineId, out var lot)) continue;
+            if (lot.Completed >= lot.PlannedQuantity)
+            {
+                try { SaveLot(machine, lot, "已完成", null, Math.Min(LotSize, order.TargetQuantity - order.Completed)); }
+                catch (Exception ex) { errors.Add(ex); }
+                continue;
+            }
 
             var temperatureAlarm = machine.Temperature >= TemperatureLimit;
             var injectedFault = _random.NextDouble() < SimulatedFaultProbabilityPerMachineSecond;
@@ -170,7 +195,7 @@ public sealed class ProductionSimulationService
                 machine.RecoverySeconds = AlarmRecoverySeconds;
                 result.AlarmCount++;
                 result.Notices.Add(new SimulationNotice(machine.Name, "異常", machine.Temperature, machine.Pressure, DateTime.Now));
-                try { _repository.AddEvent("ALARM", machine.Temperature, machine.Name, order.WorkOrderNo); result.DatabaseWriteSucceeded = true; }
+                try { _repository.AddEvent("ALARM", machine.Temperature, machine.Name, order.WorkOrderNo, lot.LotNo); result.DatabaseWriteSucceeded = true; }
                 catch (Exception ex) { errors.Add(ex); }
                 continue;
             }
@@ -182,7 +207,7 @@ public sealed class ProductionSimulationService
                 {
                     machine.WarningActive = true;
                     result.Notices.Add(new SimulationNotice(machine.Name, "警告", machine.Temperature, machine.Pressure, DateTime.Now));
-                    try { _repository.AddEvent("WARNING", machine.Temperature, machine.Name, order.WorkOrderNo); result.DatabaseWriteSucceeded = true; }
+                    try { _repository.AddEvent("WARNING", machine.Temperature, machine.Name, order.WorkOrderNo, lot.LotNo); result.DatabaseWriteSucceeded = true; }
                     catch (Exception ex) { errors.Add(ex); }
                 }
             }
@@ -192,12 +217,16 @@ public sealed class ProductionSimulationService
                 machine.WarningActive = false;
             }
 
-            var quantity = Math.Min(NominalUnitsPerSecond, order.TargetQuantity - order.Completed);
+            var quantity = Math.Min(NominalUnitsPerSecond, Math.Min(order.TargetQuantity - order.Completed, lot.PlannedQuantity - lot.Completed));
             var good = 0;
             var defect = 0;
             for (var unit = 0; unit < quantity; unit++)
             {
-                if (_random.NextDouble() < DefectProbability) defect++;
+                if (_reasons.Count > 0 && _random.NextDouble() < DefectProbability)
+                {
+                    defect++;
+                    _buffers[machine.MachineId].AddReason(PickReason());
+                }
                 else good++;
             }
             order.GoodQuantity += good;
@@ -206,8 +235,18 @@ public sealed class ProductionSimulationService
             result.GoodAdded += good;
             result.DefectAdded += defect;
             _buffers[machine.MachineId].Add(good, defect);
+            _lots[machine.MachineId] = lot with { GoodQuantity = lot.GoodQuantity + good, DefectQuantity = lot.DefectQuantity + defect };
 
             if (order.Completed >= order.TargetQuantity) TryComplete(order, machine, result, errors);
+            else if (_lots[machine.MachineId].Completed >= lot.PlannedQuantity)
+            {
+                try
+                {
+                    SaveLot(machine, _lots[machine.MachineId], "已完成", null, Math.Min(LotSize, order.TargetQuantity - order.Completed));
+                    result.DatabaseWriteSucceeded = true;
+                }
+                catch (Exception ex) { errors.Add(ex); }
+            }
         }
 
         if (_elapsedSeconds % ProductionRecordFlushIntervalSeconds == 0)
@@ -246,8 +285,9 @@ public sealed class ProductionSimulationService
     {
         try
         {
-            result.DatabaseWriteSucceeded |= Flush(machine, order);
-            if (!_repository.FinishWorkOrder(order.WorkOrderNo, "已完成")) return;
+            if (_lots.TryGetValue(machine.MachineId, out var lot))
+                SaveLot(machine, lot, "已完成", "已完成");
+            else if (!_repository.FinishWorkOrder(order.WorkOrderNo, "已完成")) return;
             result.DatabaseWriteSucceeded = true;
             order.Status = "已完成";
             order.EndedAt = DateTime.Now;
@@ -260,9 +300,35 @@ public sealed class ProductionSimulationService
     {
         var buffer = _buffers[machine.MachineId];
         if (buffer.Good == 0 && buffer.Defect == 0) return false;
-        _repository.RecordProduction(order.WorkOrderNo, machine.Name, buffer.Good, buffer.Defect);
-        buffer.Clear();
+        if (!_lots.TryGetValue(machine.MachineId, out var lot)) throw new InvalidOperationException("找不到進行中的批號。");
+        SaveLot(machine, lot);
         return true;
+    }
+
+    private void SaveLot(MachineCard machine, LotInfo lot, string? status = null, string? orderStatus = null, int? nextPlanned = null)
+    {
+        var buffer = _buffers[machine.MachineId];
+        var next = _repository.SaveLotProgress(lot, machine.Name, buffer.Good, buffer.Reasons, status, orderStatus, nextPlanned);
+        buffer.Clear();
+        if (status is not null)
+        {
+            _lots.Remove(machine.MachineId);
+            if (next is not null) _lots[machine.MachineId] = next;
+        }
+    }
+
+    private string PickReason()
+    {
+        int[] weights = [40, 25, 15, 10, 10];
+        var weighted = _reasons.Where(reason => reason.Code is "D01" or "D02" or "D03" or "D04" or "D05").ToList();
+        if (weighted.Count != 5) return _reasons[_random.Next(_reasons.Count)].Code;
+        var roll = _random.Next(100);
+        for (var index = 0; index < weights.Length; index++)
+        {
+            roll -= weights[index];
+            if (roll < 0) return $"D{index + 1:00}";
+        }
+        return weighted[0].Code;
     }
 
     private static void Assign(MachineCard machine, WorkOrderRow order)
@@ -285,8 +351,10 @@ public sealed class ProductionSimulationService
     {
         public int Good { get; private set; }
         public int Defect { get; private set; }
+        public Dictionary<string, int> Reasons { get; } = new();
+        public void AddReason(string code) => Reasons[code] = Reasons.GetValueOrDefault(code) + 1;
         public void Add(int good, int defect) { Good += good; Defect += defect; }
-        public void Clear() { Good = 0; Defect = 0; }
+        public void Clear() { Good = 0; Defect = 0; Reasons.Clear(); }
     }
 }
 

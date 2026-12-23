@@ -4,7 +4,7 @@ using System.Data;
 namespace HMI_Dashboard;
 
 /// <summary>All application reads and writes against the HMI/MES SQL database.</summary>
-public sealed class HmiRepository
+public sealed partial class HmiRepository
 {
     public double? LoadLatestTemperatureLimit() => RunResult<double?>(() =>
     {
@@ -24,14 +24,15 @@ public sealed class HmiRepository
         command.ExecuteNonQuery();
     });
 
-    public void AddEvent(string eventType, double value, string machineName, string? workOrderNo) => RunCommand(() =>
+    public void AddEvent(string eventType, double value, string machineName, string? workOrderNo, string? lotNo = null) => RunCommand(() =>
     {
         using var connection = DatabaseService.OpenConnection();
-        using var command = new SqlCommand("INSERT dbo.EventLog(EventType,Value,MachineName,WorkOrderNo) VALUES(@type,@value,@machine,@workOrder)", connection);
+        using var command = new SqlCommand("INSERT dbo.EventLog(EventType,Value,MachineName,WorkOrderNo,LotNo) VALUES(@type,@value,@machine,@workOrder,@lot)", connection);
         command.Parameters.Add("@type", SqlDbType.NVarChar, 30).Value = eventType;
         command.Parameters.Add("@value", SqlDbType.Float).Value = value;
         command.Parameters.Add("@machine", SqlDbType.NVarChar, 50).Value = machineName;
         command.Parameters.Add("@workOrder", SqlDbType.NVarChar, 30).Value = (object?)workOrderNo ?? DBNull.Value;
+        command.Parameters.Add("@lot", SqlDbType.NVarChar, 30).Value = (object?)lotNo ?? DBNull.Value;
         command.ExecuteNonQuery();
     });
 
@@ -142,7 +143,8 @@ public sealed class HmiRepository
         var sql = kind switch
         {
             MasterDataKind.Product => "UPDATE dbo.Product SET IsActive=@active WHERE ProductCode=@code",
-            MasterDataKind.DefectReason => "UPDATE dbo.DefectReason SET IsActive=@active WHERE ReasonCode=@code",
+            MasterDataKind.DefectReason => @"UPDATE dbo.DefectReason SET IsActive=@active WHERE ReasonCode=@code
+                AND (@active=1 OR EXISTS(SELECT 1 FROM dbo.DefectReason WITH (UPDLOCK,HOLDLOCK) WHERE IsActive=1 AND ReasonCode<>@code))",
             MasterDataKind.Machine => @"UPDATE m SET IsActive=@active FROM dbo.Machine m WHERE m.MachineId=@code
                 AND (@active=1 OR NOT EXISTS (SELECT 1 FROM dbo.WorkOrder w WHERE w.MachineId=m.MachineId AND w.Status=@running))",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
@@ -155,26 +157,23 @@ public sealed class HmiRepository
         return command.ExecuteNonQuery() == 1;
     });
 
-    public bool TryStartWorkOrder(string workOrderNo, string machineId) => RunResult<bool>(() =>
+    public LotInfo? TryStartWorkOrder(string workOrderNo, string machineId, int plannedQuantity) => RunResult<LotInfo?>(() =>
+        LotTransaction((connection, transaction) =>
     {
-        using var connection = DatabaseService.OpenConnection();
-        using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
         using (var machine = new SqlCommand("SELECT IsActive FROM dbo.Machine WITH (UPDLOCK,HOLDLOCK) WHERE MachineId=@machine", connection, transaction))
         {
             machine.Parameters.Add("@machine", SqlDbType.NVarChar, 20).Value = machineId;
-            if (machine.ExecuteScalar() is not true) { transaction.Rollback(); return false; }
+            if (machine.ExecuteScalar() is not true) return null;
         }
-        if (IsMachineAssigned(connection, transaction, workOrderNo, machineId)) { transaction.Rollback(); return false; }
-        using var command = new SqlCommand("UPDATE dbo.WorkOrder SET Status=@running,MachineId=@machine,StartedAt=COALESCE(StartedAt,SYSDATETIME()),EndedAt=NULL WHERE WorkOrderNo=@number AND Status IN (@waiting,@ended)", connection, transaction);
+        if (IsMachineAssigned(connection, transaction, workOrderNo, machineId)) return null;
+        using var command = new SqlCommand("UPDATE dbo.WorkOrder SET Status=@running,MachineId=@machine,StartedAt=COALESCE(StartedAt,SYSDATETIME()),EndedAt=NULL WHERE WorkOrderNo=@number AND Status=@waiting", connection, transaction);
         command.Parameters.Add("@number", SqlDbType.NVarChar, 30).Value = workOrderNo;
         command.Parameters.Add("@machine", SqlDbType.NVarChar, 20).Value = machineId;
         command.Parameters.Add("@running", SqlDbType.NVarChar, 20).Value = "生產中";
         command.Parameters.Add("@waiting", SqlDbType.NVarChar, 20).Value = "待開始";
-        command.Parameters.Add("@ended", SqlDbType.NVarChar, 20).Value = "已結束";
         var updated = command.ExecuteNonQuery() == 1;
-        transaction.Commit();
-        return updated;
-    });
+        return updated ? InsertLot(connection, transaction, workOrderNo, machineId, plannedQuantity) : null;
+    }));
 
     public bool TryRecoverRunningWorkOrder(string workOrderNo, string machineId) => RunResult<bool>(() =>
     {
@@ -274,15 +273,16 @@ public sealed class HmiRepository
         return new HistoryFilterOptions(machines, workOrders);
     });
 
-    public DataTable QueryProductionHistory(DateTime start, DateTime endExclusive, string? machine, string? workOrder) => RunResult<DataTable>(() =>
+    public DataTable QueryProductionHistory(DateTime start, DateTime endExclusive, string? machine, string? workOrder, string? lot = null) => RunResult<DataTable>(() =>
     {
-        const string sql = @"SELECT p.Id,p.WorkOrderNo,COALESCE(mp.ProductName,w.Product) AS Product,p.MachineName,p.GoodQuantity,p.DefectQuantity,p.RecordedAt
+        const string sql = @"SELECT p.Id,p.WorkOrderNo,COALESCE(mp.ProductName,w.Product) AS Product,p.MachineName,p.GoodQuantity,p.DefectQuantity,p.RecordedAt,COALESCE(p.LotNo,N'—') AS LotNo
             FROM dbo.ProductionRecord AS p
             INNER JOIN dbo.WorkOrder AS w ON w.WorkOrderNo=p.WorkOrderNo
             LEFT JOIN dbo.Product AS mp ON mp.ProductCode=w.ProductCode
             WHERE p.RecordedAt>=@start AND p.RecordedAt<@end
               AND (@machine IS NULL OR p.MachineName=@machine)
               AND (@workOrder IS NULL OR p.WorkOrderNo=@workOrder)
+              AND (@lot IS NULL OR CHARINDEX(@lot,p.LotNo)>0)
             ORDER BY p.RecordedAt DESC,p.Id DESC";
         using var connection = DatabaseService.OpenConnection();
         using var command = new SqlCommand(sql, connection);
@@ -290,6 +290,7 @@ public sealed class HmiRepository
         command.Parameters.Add("@end", SqlDbType.DateTime2).Value = endExclusive;
         command.Parameters.Add("@machine", SqlDbType.NVarChar, 50).Value = (object?)machine ?? DBNull.Value;
         command.Parameters.Add("@workOrder", SqlDbType.NVarChar, 30).Value = (object?)workOrder ?? DBNull.Value;
+        command.Parameters.Add("@lot", SqlDbType.NVarChar, 30).Value = (object?)lot ?? DBNull.Value;
         var table = new DataTable();
         using var adapter = new SqlDataAdapter(command);
         adapter.Fill(table);
@@ -298,7 +299,7 @@ public sealed class HmiRepository
 
     public DataTable QueryHistory(DateTime start, DateTime endExclusive, string? machine, string? workOrder) => RunResult<DataTable>(() =>
     {
-        const string sql = @"SELECT Id,EventType,Value,OccurredAt,MachineName,WorkOrderNo
+        const string sql = @"SELECT Id,EventType,Value,OccurredAt,MachineName,WorkOrderNo,COALESCE(LotNo,N'—') AS LotNo
             FROM dbo.EventLog
             WHERE OccurredAt>=@start AND OccurredAt<@end
               AND (@machine IS NULL OR MachineName=@machine)

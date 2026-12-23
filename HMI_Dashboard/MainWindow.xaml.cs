@@ -82,11 +82,13 @@ public partial class MainWindow : Window
                 _repository.RepairIncompleteCompletedWorkOrders();
                 return (
                     Machines: _repository.LoadMasterData(MasterDataKind.Machine, activeOnly: true),
+                    Reasons: _repository.LoadMasterData(MasterDataKind.DefectReason, activeOnly: true),
                     Orders: _repository.LoadWorkOrders(),
                     Recipe: _repository.LoadLatestTemperatureLimit(),
                     Stats: _repository.LoadDailyStats(DateTime.Today));
             });
             _simulation.LoadState(data.Machines, data.Orders);
+            _simulation.ApplyDefectReasons(data.Reasons);
             if (data.Recipe.HasValue)
             {
                 TempLimitInput.Text = data.Recipe.Value.ToString("G");
@@ -107,8 +109,10 @@ public partial class MainWindow : Window
         {
             var data = await Task.Run(() => (
                 Machines: _repository.LoadMasterData(MasterDataKind.Machine, activeOnly: true),
+                Reasons: _repository.LoadMasterData(MasterDataKind.DefectReason, activeOnly: true),
                 Products: _repository.LoadMasterData(MasterDataKind.Product)));
             _simulation.ApplyMachines(data.Machines);
+            _simulation.ApplyDefectReasons(data.Reasons);
             var products = data.Products.ToDictionary(product => product.Code, StringComparer.OrdinalIgnoreCase);
             foreach (var order in WorkOrders)
                 if (order.ProductCode is not null && products.TryGetValue(order.ProductCode, out var product)) order.Product = product.Name;
@@ -238,6 +242,16 @@ public partial class MainWindow : Window
     }
     private void WorkOrderGrid_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => UpdateWorkOrderActionButtons();
 
+    private void ViewLots_Click(object sender, RoutedEventArgs e)
+    {
+        if (WorkOrderGrid.SelectedItem is not WorkOrderRow row)
+        {
+            DialogService.ShowWarning(this, "尚未選取工單", "請先在列表中選取一張工單");
+            return;
+        }
+        new HistoryWindow(row.WorkOrderNo) { Owner = this }.Show();
+    }
+
     private void UpdateWorkOrderActionButtons()
     {
         if (StartWorkOrderButton is null || EndWorkOrderButton is null || WorkOrderGrid is null) return;
@@ -302,7 +316,13 @@ public partial class MainWindow : Window
     }
     private bool SaveEventLog(string eventType, double value, string machine)
     {
-        try { _repository.AddEvent(eventType, value, machine, WorkOrders.FirstOrDefault(o => o.Status == "生產中")?.WorkOrderNo); ClearDatabaseIssue(); return true; }
+        try
+        {
+            var assigned = Machines.FirstOrDefault(item => item.Name == machine);
+            var order = assigned?.CurrentWorkOrderNo;
+            _repository.AddEvent(eventType, value, machine, order == "—" ? null : order, _simulation.CurrentLot(assigned?.MachineId));
+            ClearDatabaseIssue(); return true;
+        }
         catch (Exception ex) { ReportDatabaseIssue("儲存警報事件", ex); return false; }
     }
     private void BtnHistory_Click(object sender, RoutedEventArgs e) => new HistoryWindow().Show();

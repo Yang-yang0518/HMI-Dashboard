@@ -38,6 +38,7 @@
                             <DataGridTextColumn Header="發生時間" Binding="{Binding OccurredAt}" Width="*"/>
                             <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="100"/>
                             <DataGridTextColumn Header="工單" Binding="{Binding WorkOrderNo}" Width="120"/>
+                            <DataGridTextColumn Header="批號" Binding="{Binding LotNo}" Width="150"/>
                         </DataGrid.Columns>
                     </DataGrid>
                     <StackPanel Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -58,6 +59,8 @@
                         <ComboBox x:Name="ProductionMachineFilter" Width="125" Margin="0,0,12,0"/>
                         <TextBlock Text="工單：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
                         <ComboBox x:Name="ProductionWorkOrderFilter" Width="145" Margin="0,0,12,0"/>
+                        <TextBlock Text="批號：" Foreground="White" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <TextBox x:Name="ProductionLotFilter" Width="125" Margin="0,0,12,0"/>
                         <Button x:Name="BtnProductionQuery" Content="🔍 查詢" Padding="15,5" Margin="0,0,10,0" Click="BtnProductionQuery_Click"/>
                         <Button x:Name="BtnProductionExport" Content="📥 匯出 CSV" Padding="15,5" Click="BtnProductionExport_Click"/>
                     </WrapPanel>
@@ -77,6 +80,7 @@
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="編號" Binding="{Binding Id}" Width="70"/>
                             <DataGridTextColumn Header="工單號" Binding="{Binding WorkOrderNo}" Width="150"/>
+                            <DataGridTextColumn Header="批號" Binding="{Binding LotNo}" Width="150"/>
                             <DataGridTextColumn Header="產品" Binding="{Binding Product}" Width="*"/>
                             <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="110"/>
                             <DataGridTextColumn Header="良品" Binding="{Binding GoodQuantity}" Width="90"/>
@@ -87,6 +91,73 @@
                     </DataGrid>
                     <TextBlock Grid.Row="3" x:Name="ProductionSummaryText" Foreground="#AAA" FontSize="13"
                                VerticalAlignment="Center" Text="共 0 筆　｜　總良品：0　總不良：0　整體良率：—"/>
+                </Grid>
+            </TabItem>
+            <TabItem x:Name="LotTraceTab" Header="批號追溯" Padding="16,8">
+                <Grid Margin="8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <WrapPanel Margin="0,0,0,8">
+                        <TextBlock Text="批號或工單：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBox x:Name="LotSearch" Width="230" MaxLength="100" Margin="0,0,10,0"/>
+                        <Button x:Name="LotQueryButton" Content="查詢" Click="LotQuery_Click" Margin="0,0,10,0"/>
+                        <Button x:Name="LotExportButton" Content="匯出追溯 CSV" Click="LotExport_Click"/>
+                    </WrapPanel>
+                    <DataGrid x:Name="LotGrid" Grid.Row="1" IsReadOnly="True" AutoGenerateColumns="False"
+                              SelectionMode="Single" SelectionChanged="LotGrid_SelectionChanged"
+                              Background="{StaticResource CardBrush}" RowBackground="{StaticResource CardBrush}"
+                              AlternatingRowBackground="{StaticResource RaisedBrush}" Foreground="White">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="批號" Binding="{Binding LotNo}" Width="155"/>
+                            <DataGridTextColumn Header="工單" Binding="{Binding WorkOrderNo}" Width="130"/>
+                            <DataGridTextColumn Header="產品" Binding="{Binding Product}" Width="100"/>
+                            <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="90"/>
+                            <DataGridTextColumn Header="開始" Binding="{Binding StartedAt, StringFormat={}{0:yyyy-MM-dd HH:mm:ss}}" Width="155"/>
+                            <DataGridTextColumn Header="結束" Binding="{Binding EndedAt, StringFormat={}{0:yyyy-MM-dd HH:mm:ss}}" Width="155"/>
+                            <DataGridTextColumn Header="良品" Binding="{Binding GoodQuantity}" Width="60"/>
+                            <DataGridTextColumn Header="不良" Binding="{Binding DefectQuantity}" Width="60"/>
+                            <DataGridTextColumn Header="良率" Binding="{Binding Yield, StringFormat={}{0:P1}, TargetNullValue=—}" Width="70"/>
+                            <DataGridTextColumn Header="狀態" Binding="{Binding Status}" Width="80"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <Border Grid.Row="2" Background="{StaticResource CardBrush}" CornerRadius="8" Padding="12" Margin="0,8">
+                        <TextBlock x:Name="LotSummary" Text="請選取批號查看詳情" TextWrapping="Wrap"/>
+                    </Border>
+                    <TabControl Grid.Row="3">
+                        <TabItem Header="不良原因分布">
+                            <DataGrid x:Name="ReasonGrid" IsReadOnly="True" AutoGenerateColumns="False">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="代碼" Binding="{Binding ReasonCode}" Width="100"/>
+                                    <DataGridTextColumn Header="原因" Binding="{Binding ReasonName}" Width="*"/>
+                                    <DataGridTextColumn Header="數量" Binding="{Binding Quantity}" Width="100"/>
+                                    <DataGridTextColumn Header="占比" Binding="{Binding Share, StringFormat={}{0:P1}}" Width="100"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </TabItem>
+                        <TabItem Header="警報與警告">
+                            <DataGrid x:Name="LotEventGrid" IsReadOnly="True" AutoGenerateColumns="False">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="類型" Binding="{Binding EventType}" Width="110"/>
+                                    <DataGridTextColumn Header="數值" Binding="{Binding Value}" Width="100"/>
+                                    <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="120"/>
+                                    <DataGridTextColumn Header="時間" Binding="{Binding OccurredAt}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </TabItem>
+                        <TabItem Header="產量紀錄">
+                            <DataGrid x:Name="LotProductionGrid" IsReadOnly="True" AutoGenerateColumns="False">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="編號" Binding="{Binding Id}" Width="80"/>
+                                    <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="120"/>
+                                    <DataGridTextColumn Header="良品" Binding="{Binding GoodQuantity}" Width="90"/>
+                                    <DataGridTextColumn Header="不良" Binding="{Binding DefectQuantity}" Width="90"/>
+                                    <DataGridTextColumn Header="時間" Binding="{Binding RecordedAt}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </TabItem>
+                    </TabControl>
                 </Grid>
             </TabItem>
         </TabControl>

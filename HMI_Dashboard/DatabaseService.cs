@@ -1,6 +1,7 @@
 using Microsoft.Data.SqlClient;
 using System.IO;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace HMI_Dashboard;
 
@@ -53,8 +54,25 @@ IF OBJECT_ID('dbo.ProductionRecord','U') IS NULL CREATE TABLE dbo.ProductionReco
             command.ExecuteNonQuery();
             command.CommandText = MasterDataMigration;
             command.ExecuteNonQuery();
+            ApplyLotMigration(connection);
         }
         catch (Exception ex) { throw DatabaseErrors.Wrap(ex); }
+    }
+
+    private static void ApplyLotMigration(SqlConnection connection)
+    {
+        using var stream = typeof(DatabaseService).Assembly.GetManifestResourceStream("HMI_Dashboard.Database.003_LotTrace.sql")
+            ?? throw new InvalidOperationException("找不到批號升級腳本。");
+        using var reader = new StreamReader(stream);
+        var script = reader.ReadToEnd();
+        using var transaction = connection.BeginTransaction();
+        foreach (var batch in Regex.Split(script, @"^\s*GO\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(batch)) continue;
+            using var command = new SqlCommand(batch, connection, transaction);
+            command.ExecuteNonQuery();
+        }
+        transaction.Commit();
     }
 
     private const string MasterSchema = @"
