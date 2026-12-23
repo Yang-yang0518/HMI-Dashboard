@@ -37,10 +37,11 @@ public sealed class HmiRepository
 
     public IReadOnlyList<WorkOrderRow> LoadWorkOrders() => RunResult<IReadOnlyList<WorkOrderRow>>(() =>
     {
-        const string sql = @"SELECT w.WorkOrderNo,w.Product,w.TargetQuantity,w.Status,w.MachineId,w.StartedAt,w.EndedAt,
+        const string sql = @"SELECT w.WorkOrderNo,w.ProductCode,COALESCE(mp.ProductName,w.Product) AS Product,w.TargetQuantity,w.Status,w.MachineId,w.StartedAt,w.EndedAt,
             COALESCE(SUM(p.GoodQuantity),0) AS GoodQty,COALESCE(SUM(p.DefectQuantity),0) AS DefectQty
             FROM dbo.WorkOrder AS w LEFT JOIN dbo.ProductionRecord AS p ON p.WorkOrderNo=w.WorkOrderNo
-            GROUP BY w.WorkOrderNo,w.Product,w.TargetQuantity,w.Status,w.MachineId,w.StartedAt,w.EndedAt,w.CreatedAt
+            LEFT JOIN dbo.Product AS mp ON mp.ProductCode=w.ProductCode
+            GROUP BY w.WorkOrderNo,w.Product,w.ProductCode,mp.ProductName,w.TargetQuantity,w.Status,w.MachineId,w.StartedAt,w.EndedAt,w.CreatedAt
             ORDER BY w.CreatedAt DESC";
         using var connection = DatabaseService.OpenConnection();
         using var command = new SqlCommand(sql, connection);
@@ -54,6 +55,7 @@ public sealed class HmiRepository
             {
                 WorkOrderNo = reader.GetString(reader.GetOrdinal("WorkOrderNo")),
                 Product = reader.GetString(reader.GetOrdinal("Product")),
+                ProductCode = reader.IsDBNull(reader.GetOrdinal("ProductCode")) ? null : reader.GetString(reader.GetOrdinal("ProductCode")),
                 TargetQuantity = reader.GetInt32(reader.GetOrdinal("TargetQuantity")),
                 Status = reader.GetString(reader.GetOrdinal("Status")),
                 MachineId = reader.IsDBNull(reader.GetOrdinal("MachineId")) ? null : reader.GetString(reader.GetOrdinal("MachineId")),
@@ -84,20 +86,84 @@ public sealed class HmiRepository
         return command.ExecuteNonQuery();
     });
 
-    public void CreateWorkOrder(string workOrderNo, string product, int targetQuantity) => RunCommand(() =>
+    public void CreateWorkOrder(string workOrderNo, string productCode, int targetQuantity) => RunCommand(() =>
     {
         using var connection = DatabaseService.OpenConnection();
-        using var command = new SqlCommand("INSERT dbo.WorkOrder(WorkOrderNo,Product,TargetQuantity) VALUES(@number,@product,@target)", connection);
+        using var command = new SqlCommand(@"INSERT dbo.WorkOrder(WorkOrderNo,ProductCode,Product,TargetQuantity)
+            SELECT @number,ProductCode,ProductName,@target FROM dbo.Product WHERE ProductCode=@product AND IsActive=1", connection);
         command.Parameters.Add("@number", SqlDbType.NVarChar, 30).Value = workOrderNo;
-        command.Parameters.Add("@product", SqlDbType.NVarChar, 100).Value = product;
+        command.Parameters.Add("@product", SqlDbType.NVarChar, 20).Value = productCode;
         command.Parameters.Add("@target", SqlDbType.Int).Value = targetQuantity;
+        if (command.ExecuteNonQuery() != 1) throw new DatabaseOperationException("產品已停用或不存在，請重新選擇。", new InvalidOperationException());
+    });
+
+    public IReadOnlyList<MasterDataRow> LoadMasterData(MasterDataKind kind, bool activeOnly = false) => RunResult<IReadOnlyList<MasterDataRow>>(() =>
+    {
+        var sql = kind switch
+        {
+            MasterDataKind.Product => "SELECT ProductCode,ProductName,IsActive,CAST(NULL AS nvarchar(50)),0 FROM dbo.Product WHERE (@activeOnly=0 OR IsActive=1) ORDER BY ProductCode",
+            MasterDataKind.Machine => "SELECT MachineId,MachineName,IsActive,LineName,SortOrder FROM dbo.Machine WHERE (@activeOnly=0 OR IsActive=1) ORDER BY SortOrder,MachineId",
+            MasterDataKind.DefectReason => "SELECT ReasonCode,ReasonName,IsActive,CAST(NULL AS nvarchar(50)),0 FROM dbo.DefectReason WHERE (@activeOnly=0 OR IsActive=1) ORDER BY ReasonCode",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        using var connection = DatabaseService.OpenConnection();
+        using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add("@activeOnly", SqlDbType.Bit).Value = activeOnly;
+        using var reader = command.ExecuteReader();
+        var rows = new List<MasterDataRow>();
+        while (reader.Read()) rows.Add(new MasterDataRow(reader.GetString(0), reader.GetString(1), reader.GetBoolean(2),
+            reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetInt32(4)));
+        return rows;
+    });
+
+    public void SaveMasterData(MasterDataKind kind, MasterDataRow row, bool isNew) => RunCommand(() =>
+    {
+        var sql = (kind, isNew) switch
+        {
+            (MasterDataKind.Product, true) => "INSERT dbo.Product(ProductCode,ProductName) VALUES(@code,@name)",
+            (MasterDataKind.Product, false) => "UPDATE dbo.Product SET ProductName=@name WHERE ProductCode=@code",
+            (MasterDataKind.Machine, true) => "INSERT dbo.Machine(MachineId,MachineName,LineName,SortOrder) VALUES(@code,@name,@line,@sort)",
+            (MasterDataKind.Machine, false) => "UPDATE dbo.Machine SET MachineName=@name,LineName=@line,SortOrder=@sort WHERE MachineId=@code",
+            (MasterDataKind.DefectReason, true) => "INSERT dbo.DefectReason(ReasonCode,ReasonName) VALUES(@code,@name)",
+            (MasterDataKind.DefectReason, false) => "UPDATE dbo.DefectReason SET ReasonName=@name WHERE ReasonCode=@code",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        using var connection = DatabaseService.OpenConnection();
+        using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add("@code", SqlDbType.NVarChar, 20).Value = row.Code;
+        command.Parameters.Add("@name", SqlDbType.NVarChar, kind == MasterDataKind.Product ? 100 : 50).Value = row.Name;
+        command.Parameters.Add("@line", SqlDbType.NVarChar, 50).Value = (object?)row.LineName ?? DBNull.Value;
+        command.Parameters.Add("@sort", SqlDbType.Int).Value = row.SortOrder;
         command.ExecuteNonQuery();
+    });
+
+    public bool SetMasterDataActive(MasterDataKind kind, string code, bool active) => RunResult<bool>(() =>
+    {
+        var sql = kind switch
+        {
+            MasterDataKind.Product => "UPDATE dbo.Product SET IsActive=@active WHERE ProductCode=@code",
+            MasterDataKind.DefectReason => "UPDATE dbo.DefectReason SET IsActive=@active WHERE ReasonCode=@code",
+            MasterDataKind.Machine => @"UPDATE m SET IsActive=@active FROM dbo.Machine m WHERE m.MachineId=@code
+                AND (@active=1 OR NOT EXISTS (SELECT 1 FROM dbo.WorkOrder w WHERE w.MachineId=m.MachineId AND w.Status=@running))",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        using var connection = DatabaseService.OpenConnection();
+        using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add("@code", SqlDbType.NVarChar, 20).Value = code;
+        command.Parameters.Add("@active", SqlDbType.Bit).Value = active;
+        command.Parameters.Add("@running", SqlDbType.NVarChar, 20).Value = "生產中";
+        return command.ExecuteNonQuery() == 1;
     });
 
     public bool TryStartWorkOrder(string workOrderNo, string machineId) => RunResult<bool>(() =>
     {
         using var connection = DatabaseService.OpenConnection();
         using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+        using (var machine = new SqlCommand("SELECT IsActive FROM dbo.Machine WITH (UPDLOCK,HOLDLOCK) WHERE MachineId=@machine", connection, transaction))
+        {
+            machine.Parameters.Add("@machine", SqlDbType.NVarChar, 20).Value = machineId;
+            if (machine.ExecuteScalar() is not true) { transaction.Rollback(); return false; }
+        }
         if (IsMachineAssigned(connection, transaction, workOrderNo, machineId)) { transaction.Rollback(); return false; }
         using var command = new SqlCommand("UPDATE dbo.WorkOrder SET Status=@running,MachineId=@machine,StartedAt=COALESCE(StartedAt,SYSDATETIME()),EndedAt=NULL WHERE WorkOrderNo=@number AND Status IN (@waiting,@ended)", connection, transaction);
         command.Parameters.Add("@number", SqlDbType.NVarChar, 30).Value = workOrderNo;
@@ -210,9 +276,10 @@ public sealed class HmiRepository
 
     public DataTable QueryProductionHistory(DateTime start, DateTime endExclusive, string? machine, string? workOrder) => RunResult<DataTable>(() =>
     {
-        const string sql = @"SELECT p.Id,p.WorkOrderNo,w.Product,p.MachineName,p.GoodQuantity,p.DefectQuantity,p.RecordedAt
+        const string sql = @"SELECT p.Id,p.WorkOrderNo,COALESCE(mp.ProductName,w.Product) AS Product,p.MachineName,p.GoodQuantity,p.DefectQuantity,p.RecordedAt
             FROM dbo.ProductionRecord AS p
             INNER JOIN dbo.WorkOrder AS w ON w.WorkOrderNo=p.WorkOrderNo
+            LEFT JOIN dbo.Product AS mp ON mp.ProductCode=w.ProductCode
             WHERE p.RecordedAt>=@start AND p.RecordedAt<@end
               AND (@machine IS NULL OR p.MachineName=@machine)
               AND (@workOrder IS NULL OR p.WorkOrderNo=@workOrder)

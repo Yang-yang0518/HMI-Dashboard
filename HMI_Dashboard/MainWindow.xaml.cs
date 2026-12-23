@@ -31,6 +31,7 @@ public partial class MainWindow : Window
     private int _todayAlarms;
     private DateTime _dailyDate = DateTime.Today;
     private bool _databaseIssueReported;
+    private bool _dailyStatsLoading;
     private readonly System.Windows.Forms.NotifyIcon _alertIcon = new() { Icon = System.Drawing.SystemIcons.Warning, Visible = true };
     public ObservableCollection<ISeries> Series { get; } = new();
     public ObservableCollection<Axis> XAxes { get; } = new();
@@ -56,15 +57,7 @@ public partial class MainWindow : Window
         YAxes.Add(new Axis { LabelsPaint = new SolidColorPaint(SKColors.Gray), MinLimit = 0, MaxLimit = 150 });
         YAxes[0].Name = "溫度 (°C)";
         YAxes[0].NamePaint = new SolidColorPaint(new SKColor(209, 213, 219));
-        try
-        {
-            DatabaseService.EnsureSchema();
-            _repository.RepairIncompleteCompletedWorkOrders();
-            LoadLastRecipe();
-            _simulation.LoadState();
-            LoadDailyStats();
-        }
-        catch (Exception ex) { ReportDatabaseIssue("啟動資料庫服務", ex); }
+        Loaded += InitializeDatabaseAsync;
         _timer.Tick += OnTimerTick;
         UpdateWorkOrderActionButtons();
         // Keep simulated sensors alive even while every machine is idle.
@@ -73,10 +66,59 @@ public partial class MainWindow : Window
         _clockTimer.Tick += (_, _) =>
         {
             ClockText.Text = DateTime.Now.ToString("yyyy/MM/dd  HH:mm:ss");
-            if (_dailyDate != DateTime.Today) LoadDailyStats();
+            if (_dailyDate != DateTime.Today) _ = LoadDailyStatsAsync();
         };
         _clockTimer.Start();
         Closed += (_, _) => _clockTimer.Stop();
+    }
+
+    private async void InitializeDatabaseAsync(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var data = await Task.Run(() =>
+            {
+                DatabaseService.EnsureSchema();
+                _repository.RepairIncompleteCompletedWorkOrders();
+                return (
+                    Machines: _repository.LoadMasterData(MasterDataKind.Machine, activeOnly: true),
+                    Orders: _repository.LoadWorkOrders(),
+                    Recipe: _repository.LoadLatestTemperatureLimit(),
+                    Stats: _repository.LoadDailyStats(DateTime.Today));
+            });
+            _simulation.LoadState(data.Machines, data.Orders);
+            if (data.Recipe.HasValue)
+            {
+                TempLimitInput.Text = data.Recipe.Value.ToString("G");
+                _simulation.TemperatureLimit = data.Recipe.Value;
+                AddLog($"已載入上次配方：溫度上限 {data.Recipe.Value}°C");
+            }
+            ApplyDailyStats(data.Stats);
+            CreateWorkOrderButton.IsEnabled = true;
+            MasterDataTab.IsEnabled = true;
+            ClearDatabaseIssue();
+        }
+        catch (Exception ex) { ReportDatabaseIssue("啟動資料庫服務", ex); }
+    }
+
+    private async void MasterDataView_MasterDataChanged(object? sender, EventArgs e)
+    {
+        try
+        {
+            var data = await Task.Run(() => (
+                Machines: _repository.LoadMasterData(MasterDataKind.Machine, activeOnly: true),
+                Products: _repository.LoadMasterData(MasterDataKind.Product)));
+            _simulation.ApplyMachines(data.Machines);
+            var products = data.Products.ToDictionary(product => product.Code, StringComparer.OrdinalIgnoreCase);
+            foreach (var order in WorkOrders)
+                if (order.ProductCode is not null && products.TryGetValue(order.ProductCode, out var product)) order.Product = product.Name;
+            RefreshKpis();
+        }
+        catch (Exception ex)
+        {
+            LogException("更新產線機台", ex);
+            DialogService.ShowError(this, "更新產線機台失敗", FriendlyDatabaseMessage(ex));
+        }
     }
 
     private void BtnStart_Click(object sender, RoutedEventArgs e)
@@ -141,24 +183,17 @@ public partial class MainWindow : Window
         else { _alarmActive = false; _warningActive = false; StatusLight.Fill = Brushes.LimeGreen; StatusText.Text = "運轉中"; }
     }
 
-    private void CreateWorkOrder_Click(object sender, RoutedEventArgs e)
+    private async void CreateWorkOrder_Click(object sender, RoutedEventArgs e)
     {
         Debug.WriteLine("[UI] CreateWorkOrder_Click invoked");
         try
         {
-            var no = DialogService.ShowInput(this, "建立工單", "工單號（最多 30 個字元）", $"WO-{DateTime.Now:yyMMdd-HHmmss}",
-                value => value.Trim().Length > 30 ? "工單號最多 30 個字元。" : null);
-            if (no is null) return;
-            no = no.Trim();
-            var product = DialogService.ShowInput(this, "建立工單", "產品名稱（最多 100 個字元）", "產品 A",
-                value => value.Trim().Length > 100 ? "產品名稱最多 100 個字元。" : null);
-            if (product is null) return;
-            product = product.Trim();
-            var qtyText = DialogService.ShowInput(this, "建立工單", "目標數量（正整數）", "100",
-                value => int.TryParse(value, out var parsed) && parsed > 0 ? null : "請輸入大於 0 的整數。");
-            if (qtyText is null) return;
-            int quantity = int.Parse(qtyText);
-            _simulation.CreateWorkOrder(no, product, quantity); ClearDatabaseIssue(); AddLog($"已建立工單 {no}"); RefreshKpis();
+            var products = await Task.Run(() => _repository.LoadMasterData(MasterDataKind.Product, activeOnly: true));
+            if (products.Count == 0) { DialogService.ShowWarning(this, "沒有啟用的產品", "請先在基本資料新增或啟用產品。"); return; }
+            var editor = new WorkOrderEditor(this, products);
+            if (editor.ShowDialog() != true) return;
+            await _simulation.CreateWorkOrderAsync(editor.WorkOrderNo, editor.SelectedProduct, editor.TargetQuantity);
+            ClearDatabaseIssue(); AddLog($"已建立工單 {editor.WorkOrderNo}"); RefreshKpis();
         }
         catch (Exception ex) { ShowButtonException("建立工單", ex); }
     }
@@ -227,22 +262,32 @@ public partial class MainWindow : Window
         int produced = _totalGood + _totalDefects;
         TodayProduction.Text = produced.ToString("N0"); AlarmCount.Text = _todayAlarms.ToString("N0");
         double yield = produced == 0 ? 0 : (double)_totalGood / produced;
-        double availability = _totalTicks == 0 ? 0 : (double)_uptimeTicks / (_totalTicks * Math.Max(1, Machines.Count));
+        double availability = _totalTicks == 0 || Machines.Count == 0 ? 0 : Math.Min(1, (double)_uptimeTicks / (_totalTicks * (double)Machines.Count));
         var completed = WorkOrders.Sum(x => x.Completed); double performance = _uptimeTicks == 0 ? 0 : Math.Min(1, completed / (double)(_uptimeTicks * 4));
         YieldValue.Text = $"{yield:P1}"; OeeValue.Text = $"{availability * yield * performance:P1}";
         MachineSummary.Text = $"{Machines.Count(m => m.Status is "運轉中" or "警告")} 運轉 / {Machines.Count} 台";
     }
 
-    private void LoadDailyStats()
+    private async Task LoadDailyStatsAsync()
     {
+        if (_dailyStatsLoading) return;
+        _dailyStatsLoading = true;
         try
         {
             if (_dailyDate != DateTime.Today) { _totalTicks = 0; _uptimeTicks = 0; }
-            var stats = _repository.LoadDailyStats(DateTime.Today);
-            _totalGood = stats.GoodQuantity; _totalDefects = stats.DefectQuantity; _todayAlarms = stats.AlarmCount;
-            _dailyDate = DateTime.Today; ClearDatabaseIssue(); RefreshKpis();
+            var day = DateTime.Today;
+            var stats = await Task.Run(() => _repository.LoadDailyStats(day));
+            ApplyDailyStats(stats);
+            _dailyDate = day; ClearDatabaseIssue();
         }
-        catch (Exception ex) { ReportDatabaseIssue("載入今日統計", ex); }
+        catch (Exception ex) { LogException("載入今日統計", ex); ReportDatabaseIssue("載入今日統計", ex); }
+        finally { _dailyStatsLoading = false; }
+    }
+
+    private void ApplyDailyStats(DailyProductionStats stats)
+    {
+        _totalGood = stats.GoodQuantity; _totalDefects = stats.DefectQuantity; _todayAlarms = stats.AlarmCount;
+        RefreshKpis();
     }
 
     private void BtnSave_Click(object sender, RoutedEventArgs e)
@@ -262,22 +307,13 @@ public partial class MainWindow : Window
     }
     private void BtnHistory_Click(object sender, RoutedEventArgs e) => new HistoryWindow().Show();
     private void AddLog(string message) { if (LogList != null) LogList.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] {message}"); }
-    private void LoadLastRecipe()
-    {
-        try
-        {
-            var limit = _repository.LoadLatestTemperatureLimit();
-            if (limit.HasValue) { TempLimitInput.Text = limit.Value.ToString("G"); _simulation.TemperatureLimit = limit.Value; AddLog($"✅ 已載入上次配方：溫度上限 {limit.Value}°C"); }
-        }
-        catch (Exception ex) { ReportDatabaseIssue("載入配方", ex); }
-    }
-
     private void ReportDatabaseIssue(string operation, Exception exception, bool showToast = true)
     {
         DatabaseStatusText.Text = "資料庫離線 · 請檢查設定";
         DatabaseStatusText.Visibility = Visibility.Visible;
         if (_databaseIssueReported) return;
         _databaseIssueReported = true;
+        LogException(operation, exception);
         var message = FriendlyDatabaseMessage(exception);
         AddLog($"{operation}失敗：{message}");
         if (showToast) AddToast(AppToastSeverity.Error, "資料庫連線失敗", message);

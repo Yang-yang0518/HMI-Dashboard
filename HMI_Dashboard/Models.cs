@@ -11,7 +11,7 @@ namespace HMI_Dashboard;
 public sealed class MachineCard : INotifyPropertyChanged
 {
     public string MachineId { get; set; } = "";
-    public string Name { get; set; } = "";
+    private string _name = ""; public string Name { get => _name; set { _name = value; Changed(); } }
     private string _status = "待機"; public string Status { get => _status; set { _status = value; Changed(); } }
     private double _temperature; public double Temperature { get => _temperature; set { _temperature = value; Changed(); } }
     private double _pressure; public double Pressure { get => _pressure; set { _pressure = value; Changed(); } }
@@ -25,7 +25,8 @@ public sealed class MachineCard : INotifyPropertyChanged
 public sealed class WorkOrderRow : INotifyPropertyChanged
 {
     public string WorkOrderNo { get; set; } = "";
-    public string Product { get; set; } = "";
+    private string _product = ""; public string Product { get => _product; set { _product = value; Changed(); } }
+    public string? ProductCode { get; set; }
     public int TargetQuantity { get; set; }
     private string _status = ""; public string Status { get => _status; set { _status = value; Changed(); } }
     private string? _machineId; public string? MachineId { get => _machineId; set { _machineId = value; Changed(); } }
@@ -37,6 +38,14 @@ public sealed class WorkOrderRow : INotifyPropertyChanged
     public double Progress => TargetQuantity == 0 ? 0 : Math.Min(100, Completed * 100.0 / TargetQuantity);
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+public enum MasterDataKind { Product, Machine, DefectReason }
+
+public sealed record MasterDataRow(string Code, string Name, bool IsActive, string? LineName = null, int SortOrder = 0)
+{
+    public string DisplayName => $"{Code} {Name}";
+    public string StatusText => IsActive ? "啟用" : "停用";
 }
 
 public sealed class StatusToBrushConverter : IValueConverter

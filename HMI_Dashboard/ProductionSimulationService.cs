@@ -24,18 +24,40 @@ public sealed class ProductionSimulationService
     public ProductionSimulationService(HmiRepository? repository = null)
     {
         _repository = repository ?? new HmiRepository();
-        var names = new[] { "機台 A", "機台 B", "機台 C", "機台 D" };
-        for (var i = 0; i < names.Length; i++)
+    }
+
+    public void ApplyMachines(IReadOnlyList<MasterDataRow> definitions)
+    {
+        var active = definitions.Where(row => row.IsActive).OrderBy(row => row.SortOrder).ThenBy(row => row.Code).ToList();
+        foreach (var machine in Machines.ToList())
         {
-            var id = $"M{i + 1:00}";
-            Machines.Add(new MachineCard { MachineId = id, Name = names[i], Temperature = 85, Pressure = 5.5 });
-            _buffers[id] = new ProductionBuffer();
+            if (active.All(row => row.Code != machine.MachineId) && machine.CurrentWorkOrderNo == "—")
+            {
+                Machines.Remove(machine);
+                _buffers.Remove(machine.MachineId);
+            }
+        }
+        foreach (var row in active)
+        {
+            var machine = Machines.FirstOrDefault(item => item.MachineId == row.Code);
+            if (machine is null)
+            {
+                machine = new MachineCard { MachineId = row.Code, Name = row.Name, Temperature = 85, Pressure = 5.5 };
+                Machines.Add(machine);
+                _buffers[row.Code] = new ProductionBuffer();
+            }
+            else machine.Name = row.Name;
+        }
+        for (var index = 0; index < active.Count; index++)
+        {
+            var current = Machines.ToList().FindIndex(machine => machine.MachineId == active[index].Code);
+            if (current >= 0 && current != index) Machines.Move(current, index);
         }
     }
 
-    public void LoadState()
+    public void LoadState(IReadOnlyList<MasterDataRow> machines, IReadOnlyList<WorkOrderRow> rows)
     {
-        var rows = _repository.LoadWorkOrders();
+        ApplyMachines(machines);
         WorkOrders.Clear();
         foreach (var row in rows) WorkOrders.Add(row);
         foreach (var machine in Machines) SetIdle(machine);
@@ -79,13 +101,14 @@ public sealed class ProductionSimulationService
         return true;
     }
 
-    public void CreateWorkOrder(string workOrderNo, string product, int targetQuantity)
+    public async Task CreateWorkOrderAsync(string workOrderNo, MasterDataRow product, int targetQuantity)
     {
-        _repository.CreateWorkOrder(workOrderNo, product, targetQuantity);
+        await Task.Run(() => _repository.CreateWorkOrder(workOrderNo, product.Code, targetQuantity));
         WorkOrders.Insert(0, new WorkOrderRow
         {
             WorkOrderNo = workOrderNo,
-            Product = product,
+            Product = product.Name,
+            ProductCode = product.Code,
             TargetQuantity = targetQuantity,
             Status = "待開始"
         });
