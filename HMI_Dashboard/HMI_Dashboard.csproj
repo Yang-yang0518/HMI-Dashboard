@@ -18,6 +18,7 @@
   <ItemGroup>
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="../Database/003_LotTrace.sql" LogicalName="HMI_Dashboard.Database.003_LotTrace.sql" />
+    <EmbeddedResource Include="../Database/004_Downtime.sql" LogicalName="HMI_Dashboard.Database.004_Downtime.sql" />
   </ItemGroup>
 
 </Project>

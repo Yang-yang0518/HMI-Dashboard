@@ -105,6 +105,7 @@ public sealed partial class HmiRepository
             MasterDataKind.Product => "SELECT ProductCode,ProductName,IsActive,CAST(NULL AS nvarchar(50)),0 FROM dbo.Product WHERE (@activeOnly=0 OR IsActive=1) ORDER BY ProductCode",
             MasterDataKind.Machine => "SELECT MachineId,MachineName,IsActive,LineName,SortOrder FROM dbo.Machine WHERE (@activeOnly=0 OR IsActive=1) ORDER BY SortOrder,MachineId",
             MasterDataKind.DefectReason => "SELECT ReasonCode,ReasonName,IsActive,CAST(NULL AS nvarchar(50)),0 FROM dbo.DefectReason WHERE (@activeOnly=0 OR IsActive=1) ORDER BY ReasonCode",
+            MasterDataKind.DowntimeReason => "SELECT ReasonCode,ReasonName,IsActive,Category,0 FROM dbo.DowntimeReason WHERE (@activeOnly=0 OR IsActive=1) ORDER BY ReasonCode",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
         using var connection = DatabaseService.OpenConnection();
@@ -113,7 +114,8 @@ public sealed partial class HmiRepository
         using var reader = command.ExecuteReader();
         var rows = new List<MasterDataRow>();
         while (reader.Read()) rows.Add(new MasterDataRow(reader.GetString(0), reader.GetString(1), reader.GetBoolean(2),
-            reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetInt32(4)));
+            kind == MasterDataKind.Machine && !reader.IsDBNull(3) ? reader.GetString(3) : null, reader.GetInt32(4),
+            kind == MasterDataKind.DowntimeReason ? reader.GetString(3) : null));
         return rows;
     });
 
@@ -127,6 +129,8 @@ public sealed partial class HmiRepository
             (MasterDataKind.Machine, false) => "UPDATE dbo.Machine SET MachineName=@name,LineName=@line,SortOrder=@sort WHERE MachineId=@code",
             (MasterDataKind.DefectReason, true) => "INSERT dbo.DefectReason(ReasonCode,ReasonName) VALUES(@code,@name)",
             (MasterDataKind.DefectReason, false) => "UPDATE dbo.DefectReason SET ReasonName=@name WHERE ReasonCode=@code",
+            (MasterDataKind.DowntimeReason, true) => "INSERT dbo.DowntimeReason(ReasonCode,ReasonName,Category) VALUES(@code,@name,@category)",
+            (MasterDataKind.DowntimeReason, false) => "UPDATE dbo.DowntimeReason SET ReasonName=@name,Category=@category WHERE ReasonCode=@code",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
         using var connection = DatabaseService.OpenConnection();
@@ -135,6 +139,7 @@ public sealed partial class HmiRepository
         command.Parameters.Add("@name", SqlDbType.NVarChar, kind == MasterDataKind.Product ? 100 : 50).Value = row.Name;
         command.Parameters.Add("@line", SqlDbType.NVarChar, 50).Value = (object?)row.LineName ?? DBNull.Value;
         command.Parameters.Add("@sort", SqlDbType.Int).Value = row.SortOrder;
+        command.Parameters.Add("@category", SqlDbType.NVarChar, 20).Value = (object?)row.Category ?? DBNull.Value;
         command.ExecuteNonQuery();
     });
 
@@ -145,8 +150,10 @@ public sealed partial class HmiRepository
             MasterDataKind.Product => "UPDATE dbo.Product SET IsActive=@active WHERE ProductCode=@code",
             MasterDataKind.DefectReason => @"UPDATE dbo.DefectReason SET IsActive=@active WHERE ReasonCode=@code
                 AND (@active=1 OR EXISTS(SELECT 1 FROM dbo.DefectReason WITH (UPDLOCK,HOLDLOCK) WHERE IsActive=1 AND ReasonCode<>@code))",
+            MasterDataKind.DowntimeReason => "UPDATE dbo.DowntimeReason SET IsActive=@active WHERE ReasonCode=@code",
             MasterDataKind.Machine => @"UPDATE m SET IsActive=@active FROM dbo.Machine m WHERE m.MachineId=@code
-                AND (@active=1 OR NOT EXISTS (SELECT 1 FROM dbo.WorkOrder w WHERE w.MachineId=m.MachineId AND w.Status=@running))",
+                AND (@active=1 OR (NOT EXISTS (SELECT 1 FROM dbo.WorkOrder w WHERE w.MachineId=m.MachineId AND w.Status=@running)
+                AND NOT EXISTS (SELECT 1 FROM dbo.DowntimeRecord d WHERE d.MachineId=m.MachineId AND d.EndedAt IS NULL)))",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
         using var connection = DatabaseService.OpenConnection();
@@ -166,6 +173,7 @@ public sealed partial class HmiRepository
             if (machine.ExecuteScalar() is not true) return null;
         }
         if (IsMachineAssigned(connection, transaction, workOrderNo, machineId)) return null;
+        if (HasOpenDowntime(connection, transaction, machineId)) return null;
         using var command = new SqlCommand("UPDATE dbo.WorkOrder SET Status=@running,MachineId=@machine,StartedAt=COALESCE(StartedAt,SYSDATETIME()),EndedAt=NULL WHERE WorkOrderNo=@number AND Status=@waiting", connection, transaction);
         command.Parameters.Add("@number", SqlDbType.NVarChar, 30).Value = workOrderNo;
         command.Parameters.Add("@machine", SqlDbType.NVarChar, 20).Value = machineId;

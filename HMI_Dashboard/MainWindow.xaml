@@ -40,7 +40,7 @@
                         <UniformGrid Columns="4" Margin="-5,0,-5,11">
                             <Border Style="{StaticResource CardBorder}"><StackPanel><TextBlock Text="今日產量" Foreground="{StaticResource MutedBrush}" FontSize="13"/><TextBlock x:Name="TodayProduction" Text="0" FontSize="31" FontWeight="Bold" Foreground="#FFF9FAFB" Margin="0,8,0,0"/><TextBlock Text="件 · 良品 + 不良品" Foreground="{StaticResource MutedBrush}" FontSize="11"/></StackPanel></Border>
                             <Border Style="{StaticResource CardBorder}"><StackPanel><TextBlock Text="今日良率" Foreground="{StaticResource MutedBrush}" FontSize="13"/><TextBlock x:Name="YieldValue" Text="--" FontSize="31" FontWeight="Bold" Foreground="{StaticResource NormalBrush}" Margin="0,8,0,0"/><TextBlock Text="良品 / 總產量" Foreground="{StaticResource MutedBrush}" FontSize="11"/></StackPanel></Border>
-                            <Border Style="{StaticResource CardBorder}"><StackPanel><TextBlock Text="OEE（簡化）" Foreground="{StaticResource MutedBrush}" FontSize="13"/><TextBlock x:Name="OeeValue" Text="--" FontSize="31" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" Margin="0,8,0,0"/><TextBlock Text="可用率 × 效能率 × 良率" Foreground="{StaticResource MutedBrush}" FontSize="11"/></StackPanel></Border>
+                            <Border Style="{StaticResource CardBorder}"><StackPanel><TextBlock Text="OEE（簡化）" Foreground="{StaticResource MutedBrush}" FontSize="13"/><TextBlock x:Name="OeeValue" Text="--" FontSize="31" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" Margin="0,8,0,0"/><TextBlock Text="各機台 OEE 依計畫生產時間加權" Foreground="{StaticResource MutedBrush}" FontSize="11"/></StackPanel></Border>
                             <Border Style="{StaticResource CardBorder}"><StackPanel><TextBlock Text="今日異常次數" Foreground="{StaticResource MutedBrush}" FontSize="13"/><TextBlock x:Name="AlarmCount" Text="0" FontSize="31" FontWeight="Bold" Foreground="{StaticResource AlarmBrush}" Margin="0,8,0,0"/><TextBlock Text="ALARM 事件" Foreground="{StaticResource MutedBrush}" FontSize="11"/></StackPanel></Border>
                         </UniformGrid>
 
@@ -53,6 +53,12 @@
                                         <DockPanel><TextBlock Text="{Binding Name}" FontSize="17" FontWeight="Bold" Foreground="#FFF9FAFB"/><StackPanel Orientation="Horizontal" DockPanel.Dock="Right"><Ellipse Width="13" Height="13" Fill="{Binding Status, Converter={StaticResource StatusToBrushConverter}}" VerticalAlignment="Center" Margin="0,0,7,0"><Ellipse.RenderTransform><ScaleTransform ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform><Ellipse.Triggers><EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever" AutoReverse="True"><DoubleAnimation Storyboard.TargetProperty="Opacity" From="1" To="0.55" Duration="0:0:0.8"/><DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" From="1" To="1.18" Duration="0:0:0.8"/><DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" From="1" To="1.18" Duration="0:0:0.8"/></Storyboard></BeginStoryboard></EventTrigger></Ellipse.Triggers></Ellipse><TextBlock Text="{Binding Status}" Foreground="{Binding Status, Converter={StaticResource StatusToBrushConverter}}" FontWeight="SemiBold" VerticalAlignment="Center"/></StackPanel></DockPanel>
                                         <Grid Margin="0,19,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="溫度" Foreground="{StaticResource MutedBrush}" FontSize="12"/><TextBlock Text="{Binding Temperature, StringFormat={}{0:F1} °C}" Foreground="#FFF3F4F6" FontSize="23" FontWeight="SemiBold" Margin="0,3,0,0"/></StackPanel><StackPanel Grid.Column="1"><TextBlock Text="壓力" Foreground="{StaticResource MutedBrush}" FontSize="12"/><TextBlock Text="{Binding Pressure, StringFormat={}{0:F1} bar}" Foreground="#FFF3F4F6" FontSize="23" FontWeight="SemiBold" Margin="0,3,0,0"/></StackPanel></Grid>
                                         <StackPanel Orientation="Horizontal" Margin="0,12,0,0"><TextBlock Text="目前工單  " Foreground="{StaticResource MutedBrush}" FontSize="12"/><TextBlock Text="{Binding CurrentWorkOrderNo}" Foreground="#FFD1D5DB" FontSize="12" FontWeight="SemiBold"/></StackPanel>
+                                        <TextBlock Text="{Binding DowntimeReason, StringFormat=停機原因：{0}}" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding TodayOee, StringFormat=今日 OEE：{0:P1}}" Foreground="{StaticResource AccentBrush}" Margin="0,6,0,0"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                            <Button Content="停機" IsEnabled="{Binding CanStop}" Click="StopMachine_Click" Padding="10,3" Margin="0,0,8,0"/>
+                                            <Button Content="復機" IsEnabled="{Binding CanResume}" Click="ResumeMachine_Click" Padding="10,3"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
                             </DataTemplate></ItemsControl.ItemTemplate>
@@ -75,7 +81,7 @@
                 </Grid>
             </TabItem>
             <TabItem x:Name="MasterDataTab" Header="基本資料" Padding="18,9" IsEnabled="False">
-                <local:MasterDataView MasterDataChanged="MasterDataView_MasterDataChanged" />
+                <local:MasterDataView x:Name="MasterDataControl" MasterDataChanged="MasterDataView_MasterDataChanged" />
             </TabItem>
         </TabControl>
         <ItemsControl Grid.RowSpan="2" ItemsSource="{Binding Toasts}" ItemTemplate="{StaticResource AppToastItemTemplate}"

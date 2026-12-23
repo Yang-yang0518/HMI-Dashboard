@@ -54,25 +54,33 @@ IF OBJECT_ID('dbo.ProductionRecord','U') IS NULL CREATE TABLE dbo.ProductionReco
             command.ExecuteNonQuery();
             command.CommandText = MasterDataMigration;
             command.ExecuteNonQuery();
-            ApplyLotMigration(connection);
+            ApplyMigration(connection, "003_LotTrace.sql");
+            ApplyMigration(connection, "004_Downtime.sql");
         }
         catch (Exception ex) { throw DatabaseErrors.Wrap(ex); }
     }
 
-    private static void ApplyLotMigration(SqlConnection connection)
+    private static void ApplyMigration(SqlConnection connection, string fileName)
     {
-        using var stream = typeof(DatabaseService).Assembly.GetManifestResourceStream("HMI_Dashboard.Database.003_LotTrace.sql")
-            ?? throw new InvalidOperationException("找不到批號升級腳本。");
+        using var stream = typeof(DatabaseService).Assembly.GetManifestResourceStream($"HMI_Dashboard.Database.{fileName}")
+            ?? throw new InvalidOperationException("找不到資料庫升級腳本。");
         using var reader = new StreamReader(stream);
         var script = reader.ReadToEnd();
-        using var transaction = connection.BeginTransaction();
-        foreach (var batch in Regex.Split(script, @"^\s*GO\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase))
+        try
         {
-            if (string.IsNullOrWhiteSpace(batch)) continue;
-            using var command = new SqlCommand(batch, connection, transaction);
-            command.ExecuteNonQuery();
+            using var transaction = connection.BeginTransaction();
+            foreach (var batch in Regex.Split(script, @"^\s*GO\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase))
+            {
+                if (string.IsNullOrWhiteSpace(batch)) continue;
+                using var command = new SqlCommand(batch, connection, transaction);
+                command.ExecuteNonQuery();
+            }
+            transaction.Commit();
         }
-        transaction.Commit();
+        catch (Exception ex)
+        {
+            throw new DatabaseOperationException($"資料庫升級 {fileName} 失敗，請查看 error.log。", ex);
+        }
     }
 
     private const string MasterSchema = @"

@@ -48,6 +48,7 @@ internal sealed class MasterDataEditor : DataEntryWindow
     private readonly Wpf.TextBox _name = new();
     private readonly Wpf.TextBox _line = new();
     private readonly Wpf.TextBox _sort = new();
+    private readonly Wpf.ComboBox _category = new() { ItemsSource = new[] { "計畫停機", "非計畫停機" }, SelectedIndex = 1 };
     private readonly MasterDataKind _kind;
     private readonly IReadOnlyList<MasterDataRow> _existing;
     private readonly bool _isNew;
@@ -71,6 +72,11 @@ internal sealed class MasterDataEditor : DataEntryWindow
             AddField("產線（可空白）", _line);
             AddField("排序", _sort);
         }
+        if (kind == MasterDataKind.DowntimeReason)
+        {
+            _category.SelectedItem = row?.Category ?? "非計畫停機";
+            AddField("類別", _category);
+        }
         AddActions(ValidateInput);
         Loaded += (_, _) => { if (_isNew) _code.Focus(); else _name.Focus(); };
     }
@@ -79,6 +85,7 @@ internal sealed class MasterDataEditor : DataEntryWindow
     {
         MasterDataKind.Product => "產品",
         MasterDataKind.Machine => "機台",
+        MasterDataKind.DowntimeReason => "停機原因",
         _ => "不良原因"
     };
 
@@ -96,8 +103,26 @@ internal sealed class MasterDataEditor : DataEntryWindow
         var line = _line.Text.Trim();
         if (line.Length > 50) { ErrorText.Text = "產線最多 50 個字元。"; return false; }
         if (!int.TryParse(_sort.Text, out var sort)) { ErrorText.Text = "排序必須是整數。"; return false; }
-        Result = new MasterDataRow(code, name, true, line.Length == 0 ? null : line, sort);
+        Result = new MasterDataRow(code, name, true, line.Length == 0 ? null : line, sort,
+            _kind == MasterDataKind.DowntimeReason ? _category.SelectedItem as string : null);
         return true;
+    }
+}
+
+internal sealed class DowntimeEditor : DataEntryWindow
+{
+    private readonly Wpf.ComboBox _reason;
+    private readonly Wpf.TextBox _note = new() { MaxLength = 200, AcceptsReturn = true, MinHeight = 55 };
+    public MasterDataRow? Reason => _reason.SelectedItem as MasterDataRow;
+    public string? Note => string.IsNullOrWhiteSpace(_note.Text) ? null : _note.Text.Trim();
+
+    public DowntimeEditor(Window owner, string machine, IReadOnlyList<MasterDataRow> reasons)
+        : base(owner, $"{machine} 停機")
+    {
+        _reason = new Wpf.ComboBox { ItemsSource = reasons, DisplayMemberPath = nameof(MasterDataRow.DisplayName), SelectedIndex = reasons.Count > 0 ? 0 : -1 };
+        AddField("停機原因", _reason);
+        AddField("備註（最多 200 字）", _note);
+        AddActions(() => { if (Reason is not null) return true; ErrorText.Text = "請選擇停機原因。"; return false; });
     }
 }
 

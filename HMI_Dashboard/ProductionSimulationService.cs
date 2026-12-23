@@ -16,6 +16,7 @@ public sealed class ProductionSimulationService
     private readonly Random _random = new();
     private readonly Dictionary<string, ProductionBuffer> _buffers = new();
     private readonly Dictionary<string, LotInfo> _lots = new();
+    private readonly Dictionary<string, DowntimeInfo> _downtimes = new();
     private IReadOnlyList<MasterDataRow> _reasons = Array.Empty<MasterDataRow>();
     private int _elapsedSeconds;
 
@@ -40,7 +41,7 @@ public sealed class ProductionSimulationService
         var active = definitions.Where(row => row.IsActive).OrderBy(row => row.SortOrder).ThenBy(row => row.Code).ToList();
         foreach (var machine in Machines.ToList())
         {
-            if (active.All(row => row.Code != machine.MachineId) && machine.CurrentWorkOrderNo == "—")
+            if (active.All(row => row.Code != machine.MachineId) && machine.CurrentWorkOrderNo == "—" && !_downtimes.ContainsKey(machine.MachineId))
             {
                 Machines.Remove(machine);
                 _buffers.Remove(machine.MachineId);
@@ -64,7 +65,51 @@ public sealed class ProductionSimulationService
         }
     }
 
-    public void LoadState(IReadOnlyList<MasterDataRow> machines, IReadOnlyList<WorkOrderRow> rows)
+    public void RestoreDowntimes(IReadOnlyList<DowntimeInfo> records)
+    {
+        _downtimes.Clear();
+        foreach (var record in records)
+        {
+            _downtimes[record.MachineId] = record;
+            var machine = Machines.FirstOrDefault(item => item.MachineId == record.MachineId);
+            if (machine is not null) ApplyDowntime(machine, record);
+        }
+    }
+
+    public void StopMachine(string machineId, string reason, string? note)
+    {
+        var machine = Machines.FirstOrDefault(item => item.MachineId == machineId)
+            ?? throw new InvalidOperationException("找不到機台。");
+        if (!machine.CanStop || _downtimes.ContainsKey(machineId)) throw new InvalidOperationException("機台目前無法停機。");
+        var order = WorkOrders.FirstOrDefault(item => item.MachineId == machineId && item.Status == "生產中");
+        if (order is not null) Flush(machine, order);
+        var record = _repository.StartDowntime(machineId, order?.WorkOrderNo, reason, "手動", note);
+        _downtimes[machineId] = record;
+        ApplyDowntime(machine, record);
+    }
+
+    public void ResumeMachine(string machineId)
+    {
+        if (!_downtimes.TryGetValue(machineId, out var record)) throw new InvalidOperationException("找不到進行中的停機紀錄。");
+        _repository.EndDowntime(record.Id);
+        _downtimes.Remove(machineId);
+        var machine = Machines.FirstOrDefault(item => item.MachineId == machineId);
+        if (machine is null) return;
+        machine.DowntimeReason = null;
+        var order = WorkOrders.FirstOrDefault(item => item.MachineId == machineId && item.Status == "生產中");
+        if (order is null) SetIdle(machine);
+        else Assign(machine, order);
+    }
+
+    private static void ApplyDowntime(MachineCard machine, DowntimeInfo record)
+    {
+        machine.DowntimeReason = record.ReasonName;
+        machine.Status = record.Source == "系統自動" ? "異常" : "停機";
+        machine.WarningActive = false;
+    }
+
+    public void LoadState(IReadOnlyList<MasterDataRow> machines, IReadOnlyList<WorkOrderRow> rows,
+        IReadOnlyList<DowntimeInfo> downtimes)
     {
         ApplyMachines(machines);
         _lots.Clear();
@@ -78,7 +123,7 @@ public sealed class ProductionSimulationService
             var machine = Machines.FirstOrDefault(item => item.MachineId == order.MachineId && item.CurrentWorkOrderNo == "—");
             if (machine is null)
             {
-                machine = Machines.FirstOrDefault(item => item.CurrentWorkOrderNo == "—");
+                machine = Machines.FirstOrDefault(item => item.CurrentWorkOrderNo == "—" && downtimes.All(d => d.MachineId != item.MachineId));
                 if (machine is null || !_repository.TryRecoverRunningWorkOrder(order.WorkOrderNo, machine.MachineId))
                     throw new InvalidOperationException($"無法恢復工單 {order.WorkOrderNo} 的機台指派。");
                 order.MachineId = machine.MachineId;
@@ -87,6 +132,7 @@ public sealed class ProductionSimulationService
             var lot = _repository.RecoverLot(order.WorkOrderNo, machine.MachineId, order.TargetQuantity - order.Completed, LotSize);
             if (lot is not null) _lots[machine.MachineId] = lot;
         }
+        RestoreDowntimes(downtimes);
     }
 
     public bool TryStartWorkOrder(string workOrderNo, out string message)
@@ -141,7 +187,12 @@ public sealed class ProductionSimulationService
         else if (!_repository.FinishWorkOrder(order.WorkOrderNo, "已結束")) return false;
         order.Status = order.Completed >= order.TargetQuantity ? "已完成" : "已結束";
         order.EndedAt = DateTime.Now;
-        if (machine is not null) { _lots.Remove(machine.MachineId); SetIdle(machine); }
+        if (machine is not null)
+        {
+            _lots.Remove(machine.MachineId);
+            if (_downtimes.ContainsKey(machine.MachineId)) machine.CurrentWorkOrderNo = "—";
+            else SetIdle(machine);
+        }
         return true;
     }
 
@@ -154,13 +205,14 @@ public sealed class ProductionSimulationService
         foreach (var machine in Machines)
         {
             UpdateReadings(machine);
-            if (machine.Status == "異常")
+            if (_downtimes.TryGetValue(machine.MachineId, out var downtime))
             {
-                machine.Temperature = Math.Max(60, machine.Temperature - 0.8);
-                if (--machine.RecoverySeconds <= 0)
+                if (downtime.Source == "系統自動")
                 {
-                    machine.WarningActive = false;
-                    machine.Status = "運轉中";
+                    machine.Temperature = Math.Max(60, machine.Temperature - 0.8);
+                    if ((DateTime.Now - downtime.StartedAt).TotalSeconds >= AlarmRecoverySeconds)
+                        try { ResumeMachine(machine.MachineId); }
+                        catch (Exception ex) { errors.Add(ex); }
                 }
                 continue;
             }
@@ -190,9 +242,14 @@ public sealed class ProductionSimulationService
             var injectedFault = _random.NextDouble() < SimulatedFaultProbabilityPerMachineSecond;
             if (temperatureAlarm || injectedFault)
             {
-                machine.Status = "異常";
-                machine.WarningActive = false;
-                machine.RecoverySeconds = AlarmRecoverySeconds;
+                try
+                {
+                    Flush(machine, order);
+                    var record = _repository.StartDowntime(machine.MachineId, order.WorkOrderNo, "DT04", "系統自動", null);
+                    _downtimes[machine.MachineId] = record;
+                    ApplyDowntime(machine, record);
+                }
+                catch (Exception ex) { errors.Add(ex); continue; }
                 result.AlarmCount++;
                 result.Notices.Add(new SimulationNotice(machine.Name, "異常", machine.Temperature, machine.Pressure, DateTime.Now));
                 try { _repository.AddEvent("ALARM", machine.Temperature, machine.Name, order.WorkOrderNo, lot.LotNo); result.DatabaseWriteSucceeded = true; }
@@ -337,6 +394,7 @@ public sealed class ProductionSimulationService
         machine.Status = "運轉中";
         machine.WarningActive = false;
         machine.RecoverySeconds = 0;
+        machine.DowntimeReason = null;
     }
 
     private static void SetIdle(MachineCard machine)
@@ -345,6 +403,7 @@ public sealed class ProductionSimulationService
         machine.Status = "待機";
         machine.WarningActive = false;
         machine.RecoverySeconds = 0;
+        machine.DowntimeReason = null;
     }
 
     private sealed class ProductionBuffer

@@ -28,6 +28,7 @@ public partial class HistoryWindow : Window
         ProductionWorkOrderFilter.Items.Add("全部工單");
         MachineFilter.SelectedIndex = WorkOrderFilter.SelectedIndex = 0;
         ProductionMachineFilter.SelectedIndex = ProductionWorkOrderFilter.SelectedIndex = 0;
+        InitializeOeeControls();
         Loaded += HistoryWindow_Loaded;
     }
 

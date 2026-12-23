@@ -24,8 +24,10 @@ public partial class MainWindow : Window
     private bool _isRunning;
     private bool _alarmActive;
     private bool _warningActive;
-    private int _uptimeTicks;
-    private int _totalTicks;
+    private double _todayOee;
+    private DateTime _nextOeeRefresh = DateTime.MinValue;
+    private bool _oeeLoading;
+    private bool _databaseReady;
     private int _totalGood;
     private int _totalDefects;
     private int _todayAlarms;
@@ -83,11 +85,13 @@ public partial class MainWindow : Window
                 return (
                     Machines: _repository.LoadMasterData(MasterDataKind.Machine, activeOnly: true),
                     Reasons: _repository.LoadMasterData(MasterDataKind.DefectReason, activeOnly: true),
+                    Downtimes: _repository.LoadOpenDowntimes(),
                     Orders: _repository.LoadWorkOrders(),
                     Recipe: _repository.LoadLatestTemperatureLimit(),
                     Stats: _repository.LoadDailyStats(DateTime.Today));
             });
-            _simulation.LoadState(data.Machines, data.Orders);
+            _simulation.LoadState(data.Machines, data.Orders, data.Downtimes);
+            _databaseReady = true;
             _simulation.ApplyDefectReasons(data.Reasons);
             if (data.Recipe.HasValue)
             {
@@ -96,6 +100,8 @@ public partial class MainWindow : Window
                 AddLog($"已載入上次配方：溫度上限 {data.Recipe.Value}°C");
             }
             ApplyDailyStats(data.Stats);
+            await MasterDataControl.LoadAsync();
+            await RefreshOeeAsync();
             CreateWorkOrderButton.IsEnabled = true;
             MasterDataTab.IsEnabled = true;
             ClearDatabaseIssue();
@@ -135,9 +141,36 @@ public partial class MainWindow : Window
         _isRunning = false;
         StatusLight.Fill = Brushes.Yellow; StatusText.Text = "待機"; AddLog("單機 HMI 模擬停止");
     }
+
+    private async void StopMachine_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button { DataContext: MachineCard machine }) return;
+        try
+        {
+            var reasons = await Task.Run(() => _repository.LoadMasterData(MasterDataKind.DowntimeReason, activeOnly: true));
+            if (reasons.Count == 0) { DialogService.ShowWarning(this, "無停機原因", "請先啟用至少一個停機原因。"); return; }
+            var editor = new DowntimeEditor(this, machine.Name, reasons);
+            if (editor.ShowDialog() != true || editor.Reason is null) return;
+            _simulation.StopMachine(machine.MachineId, editor.Reason.Code, editor.Note);
+            AddLog($"{machine.Name} 已停機：{editor.Reason.Name}");
+            _ = RefreshOeeAsync();
+        }
+        catch (Exception ex) { ShowButtonException("機台停機", ex); }
+    }
+
+    private void ResumeMachine_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button { DataContext: MachineCard machine }) return;
+        try
+        {
+            _simulation.ResumeMachine(machine.MachineId);
+            AddLog($"{machine.Name} 已復機");
+            _ = RefreshOeeAsync();
+        }
+        catch (Exception ex) { ShowButtonException("機台復機", ex); }
+    }
     private void OnTimerTick(object? sender, EventArgs e)
     {
-        _totalTicks++;
         if (_isRunning) TickSingleMachineHmi();
         var result = _simulation.Tick();
         _totalGood += result.GoodAdded;
@@ -152,7 +185,7 @@ public partial class MainWindow : Window
         }
         foreach (var error in result.DatabaseErrors) ReportDatabaseIssue("儲存產線模擬資料", error);
         if (result.DatabaseWriteSucceeded && result.DatabaseErrors.Count == 0) ClearDatabaseIssue();
-        _uptimeTicks += Machines.Count(machine => machine.Status is "運轉中" or "警告");
+        if (_databaseReady && DateTime.Now >= _nextOeeRefresh) _ = RefreshOeeAsync();
         RefreshKpis();
         UpdateWorkOrderActionButtons();
     }
@@ -276,10 +309,26 @@ public partial class MainWindow : Window
         int produced = _totalGood + _totalDefects;
         TodayProduction.Text = produced.ToString("N0"); AlarmCount.Text = _todayAlarms.ToString("N0");
         double yield = produced == 0 ? 0 : (double)_totalGood / produced;
-        double availability = _totalTicks == 0 || Machines.Count == 0 ? 0 : Math.Min(1, (double)_uptimeTicks / (_totalTicks * (double)Machines.Count));
-        var completed = WorkOrders.Sum(x => x.Completed); double performance = _uptimeTicks == 0 ? 0 : Math.Min(1, completed / (double)(_uptimeTicks * 4));
-        YieldValue.Text = $"{yield:P1}"; OeeValue.Text = $"{availability * yield * performance:P1}";
+        YieldValue.Text = $"{yield:P1}"; OeeValue.Text = $"{_todayOee:P1}";
         MachineSummary.Text = $"{Machines.Count(m => m.Status is "運轉中" or "警告")} 運轉 / {Machines.Count} 台";
+    }
+
+    private async Task RefreshOeeAsync()
+    {
+        if (_oeeLoading) return;
+        _oeeLoading = true;
+        _nextOeeRefresh = DateTime.Now.AddSeconds(5);
+        try
+        {
+            var day = DateTime.Today;
+            var report = await Task.Run(() => _repository.QueryOee(day, day.AddDays(1), null));
+            _todayOee = report.WeightedOee;
+            foreach (var machine in Machines)
+                machine.TodayOee = report.Machines.FirstOrDefault(row => row.MachineId == machine.MachineId)?.Oee ?? 0;
+            RefreshKpis();
+        }
+        catch (Exception ex) { ReportDatabaseIssue("更新機台 OEE", ex); }
+        finally { _oeeLoading = false; }
     }
 
     private async Task LoadDailyStatsAsync()
@@ -288,7 +337,6 @@ public partial class MainWindow : Window
         _dailyStatsLoading = true;
         try
         {
-            if (_dailyDate != DateTime.Today) { _totalTicks = 0; _uptimeTicks = 0; }
             var day = DateTime.Today;
             var stats = await Task.Run(() => _repository.LoadDailyStats(day));
             ApplyDailyStats(stats);

@@ -25,13 +25,18 @@ public sealed class MasterDataView : Wpf.UserControl
             tabs.Items.Add(new Wpf.TabItem { Header = MasterDataEditor.KindName(kind), Padding = new Thickness(16, 8, 16, 8), Content = BuildPage(page) });
         }
         Content = tabs;
-        Loaded += async (_, _) =>
+    }
+
+    // Called after EnsureSchema completes so new master tables are available.
+    public async Task LoadAsync()
+    {
+        if (_loaded) return;
+        try
         {
-            if (_loaded) return;
+            await Task.WhenAll(_pages.Select(ReloadAsync));
             _loaded = true;
-            try { await Task.WhenAll(_pages.Select(ReloadAsync)); }
-            catch (Exception ex) { ReportError("載入基本資料", ex); }
-        };
+        }
+        catch (Exception ex) { ReportError("載入基本資料", ex); }
     }
 
     private FrameworkElement BuildPage(Page page)
@@ -69,6 +74,8 @@ public sealed class MasterDataView : Wpf.UserControl
             page.Grid.Columns.Add(new Wpf.DataGridTextColumn { Header = "產線", Binding = new Binding(nameof(MasterDataRow.LineName)), Width = 130 });
             page.Grid.Columns.Add(new Wpf.DataGridTextColumn { Header = "排序", Binding = new Binding(nameof(MasterDataRow.SortOrder)), Width = 90 });
         }
+        if (page.Kind == MasterDataKind.DowntimeReason)
+            page.Grid.Columns.Add(new Wpf.DataGridTextColumn { Header = "類別", Binding = new Binding(nameof(MasterDataRow.Category)), Width = 130 });
         page.Grid.Columns.Add(new Wpf.DataGridTextColumn { Header = "狀態", Binding = new Binding(nameof(MasterDataRow.StatusText)), Width = 90 });
         page.Grid.ItemsSource = page.View;
         Wpf.Grid.SetRow(page.Grid, 1);
@@ -118,7 +125,7 @@ public sealed class MasterDataView : Wpf.UserControl
             if (!updated)
             {
                 DialogService.ShowWarning(owner, "無法變更狀態", page.Kind == MasterDataKind.Machine && row.IsActive
-                    ? "機台正在生產中，無法停用。" : page.Kind == MasterDataKind.DefectReason && row.IsActive
+                    ? "機台正在生產或停機中，無法停用。" : page.Kind == MasterDataKind.DefectReason && row.IsActive
                         ? "請至少保留一個啟用的不良原因。" : "資料已變更，請重新整理後再試。");
                 return;
             }

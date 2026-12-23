@@ -1,6 +1,7 @@
 <Window x:Class="HMI_Dashboard.HistoryWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:lvc="clr-namespace:LiveChartsCore.SkiaSharpView.WPF;assembly=LiveChartsCore.SkiaSharpView.WPF"
         Title="MES 歷史查詢" Height="680" Width="1180"
         MinHeight="500" MinWidth="820" Background="{StaticResource SurfaceBrush}" Style="{StaticResource MaterialDesignWindow}">
     <Grid Margin="15">
@@ -154,6 +155,66 @@
                                     <DataGridTextColumn Header="良品" Binding="{Binding GoodQuantity}" Width="90"/>
                                     <DataGridTextColumn Header="不良" Binding="{Binding DefectQuantity}" Width="90"/>
                                     <DataGridTextColumn Header="時間" Binding="{Binding RecordedAt}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </TabItem>
+                    </TabControl>
+                </Grid>
+            </TabItem>
+            <TabItem Header="稼動分析" Padding="16,8">
+                <Grid Margin="8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+                        <RowDefinition Height="1.2*"/><RowDefinition Height="1.1*"/>
+                    </Grid.RowDefinitions>
+                    <WrapPanel Margin="0,0,0,8">
+                        <TextBlock Text="開始日期" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <DatePicker x:Name="OeeStartDate" Width="130" Margin="0,0,12,0"/>
+                        <TextBlock Text="結束日期" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <DatePicker x:Name="OeeEndDate" Width="130" Margin="0,0,12,0"/>
+                        <TextBlock Text="機台" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <ComboBox x:Name="OeeMachineFilter" Width="145" DisplayMemberPath="Name" SelectedValuePath="Code" Margin="0,0,12,0"/>
+                        <Button x:Name="OeeQueryButton" Content="查詢" Click="OeeQuery_Click" Margin="0,0,8,0"/>
+                        <Button x:Name="OeeExportButton" Content="匯出 CSV" Click="OeeExport_Click"/>
+                    </WrapPanel>
+                    <DataGrid x:Name="OeeSummaryGrid" Grid.Row="1" IsReadOnly="True" AutoGenerateColumns="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="105"/>
+                            <DataGridTextColumn Header="計畫生產" Binding="{Binding PlannedTime}" Width="110"/>
+                            <DataGridTextColumn Header="運轉" Binding="{Binding RunTime}" Width="100"/>
+                            <DataGridTextColumn Header="計畫停機" Binding="{Binding PlannedStopTime}" Width="100"/>
+                            <DataGridTextColumn Header="非計畫停機" Binding="{Binding UnplannedStopTime}" Width="110"/>
+                            <DataGridTextColumn Header="可用率" Binding="{Binding Availability, StringFormat={}{0:P1}}" Width="85"/>
+                            <DataGridTextColumn Header="效能率" Binding="{Binding Performance, StringFormat={}{0:P1}}" Width="85"/>
+                            <DataGridTextColumn Header="良率" Binding="{Binding Quality, StringFormat={}{0:P1}}" Width="85"/>
+                            <DataGridTextColumn Header="OEE" Binding="{Binding Oee, StringFormat={}{0:P1}}" Width="85"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <lvc:CartesianChart x:Name="OeeChart" Grid.Row="2" Margin="0,8" LegendPosition="Bottom"/>
+                    <TabControl Grid.Row="3">
+                        <TabItem Header="停機明細">
+                            <DataGrid x:Name="DowntimeGrid" IsReadOnly="True" AutoGenerateColumns="False">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="95"/>
+                                    <DataGridTextColumn Header="工單" Binding="{Binding WorkOrderNo}" Width="125"/>
+                                    <DataGridTextColumn Header="原因" Binding="{Binding ReasonName}" Width="95"/>
+                                    <DataGridTextColumn Header="類別" Binding="{Binding Category}" Width="100"/>
+                                    <DataGridTextColumn Header="開始" Binding="{Binding StartedAt, StringFormat={}{0:yyyy-MM-dd HH:mm:ss}}" Width="150"/>
+                                    <DataGridTextColumn Header="結束" Binding="{Binding EndedAt, StringFormat={}{0:yyyy-MM-dd HH:mm:ss}, TargetNullValue=進行中}" Width="150"/>
+                                    <DataGridTextColumn Header="區間持續" Binding="{Binding Duration}" Width="100"/>
+                                    <DataGridTextColumn Header="來源" Binding="{Binding Source}" Width="85"/>
+                                    <DataGridTextColumn Header="備註" Binding="{Binding Note}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </TabItem>
+                        <TabItem Header="原因統計">
+                            <DataGrid x:Name="DowntimeReasonGrid" IsReadOnly="True" AutoGenerateColumns="False">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="代碼" Binding="{Binding ReasonCode}" Width="85"/>
+                                    <DataGridTextColumn Header="原因" Binding="{Binding ReasonName}" Width="*"/>
+                                    <DataGridTextColumn Header="次數" Binding="{Binding Count}" Width="100"/>
+                                    <DataGridTextColumn Header="總時間" Binding="{Binding Duration}" Width="120"/>
+                                    <DataGridTextColumn Header="占比" Binding="{Binding Share, StringFormat={}{0:P1}}" Width="100"/>
                                 </DataGrid.Columns>
                             </DataGrid>
                         </TabItem>

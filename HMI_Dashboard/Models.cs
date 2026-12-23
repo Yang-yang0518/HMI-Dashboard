@@ -12,12 +12,18 @@ public sealed class MachineCard : INotifyPropertyChanged
 {
     public string MachineId { get; set; } = "";
     private string _name = ""; public string Name { get => _name; set { _name = value; Changed(); } }
-    private string _status = "待機"; public string Status { get => _status; set { _status = value; Changed(); } }
+    private string _status = "待機"; public string Status { get => _status; set { _status = value; Changed(); Changed(nameof(CanStop)); Changed(nameof(CanResume)); } }
     private double _temperature; public double Temperature { get => _temperature; set { _temperature = value; Changed(); } }
     private double _pressure; public double Pressure { get => _pressure; set { _pressure = value; Changed(); } }
     private string _currentWorkOrderNo = "—"; public string CurrentWorkOrderNo { get => _currentWorkOrderNo; set { _currentWorkOrderNo = value; Changed(); } }
     public bool WarningActive { get; set; }
     public int RecoverySeconds { get; set; }
+    private string? _downtimeReason;
+    public string? DowntimeReason { get => _downtimeReason; set { _downtimeReason = value; Changed(); } }
+    private double _todayOee;
+    public double TodayOee { get => _todayOee; set { _todayOee = value; Changed(); } }
+    public bool CanStop => Status is "待機" or "運轉中" or "警告";
+    public bool CanResume => Status is "停機" or "異常";
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
@@ -40,9 +46,9 @@ public sealed class WorkOrderRow : INotifyPropertyChanged
     private void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-public enum MasterDataKind { Product, Machine, DefectReason }
+public enum MasterDataKind { Product, Machine, DefectReason, DowntimeReason }
 
-public sealed record MasterDataRow(string Code, string Name, bool IsActive, string? LineName = null, int SortOrder = 0)
+public sealed record MasterDataRow(string Code, string Name, bool IsActive, string? LineName = null, int SortOrder = 0, string? Category = null)
 {
     public string DisplayName => $"{Code} {Name}";
     public string StatusText => IsActive ? "啟用" : "停用";
@@ -56,6 +62,7 @@ public sealed class StatusToBrushConverter : IValueConverter
         "警告" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(250, 204, 21)),
         "待機" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(156, 163, 175)),
         "異常" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(239, 68, 68)),
+        "停機" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(180, 94, 72)),
         _ => new SolidColorBrush(System.Windows.Media.Color.FromRgb(156, 163, 175))
     };
 
