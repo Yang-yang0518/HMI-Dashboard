@@ -22,8 +22,14 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<double> _tempValues = new();
     private readonly List<string> _timeLabels = new();
     private bool _isRunning;
-    private bool _alarmActive;
-    private bool _warningActive;
+    private string _singleHmiState = "運轉中";
+    private double _singleTemperature = 85;
+    private double _singlePressure = 5.5;
+    private long? _sessionId;
+    private Task<long>? _sessionStartTask;
+    private Task? _sessionHeartbeat;
+    private DateTime _nextSessionHeartbeat;
+    private bool _closing;
     private double _todayOee;
     private DateTime _nextOeeRefresh = DateTime.MinValue;
     private bool _oeeLoading;
@@ -49,8 +55,18 @@ public partial class MainWindow : Window
         InitializeComponent();
         Closed += (_, _) =>
         {
+            _closing = true;
+            var closedAt = DateTime.Now;
             _timer.Stop(); _clockTimer.Stop();
             try { _simulation.FlushPendingRecords(); } catch (Exception ex) { LogException("關閉時寫入產量", ex); }
+            try { _sessionHeartbeat?.GetAwaiter().GetResult(); }
+            catch (Exception ex) { LogException("等待工作階段更新", ex); }
+            try
+            {
+                var id = _sessionId ?? _sessionStartTask?.GetAwaiter().GetResult();
+                if (id.HasValue) DatabaseService.TouchAppSession(id.Value, closedAt);
+            }
+            catch (Exception ex) { LogException("關閉時更新程式工作階段", ex); }
             _alertIcon.Visible = false; _alertIcon.Dispose();
         };
         DataContext = this;
@@ -90,6 +106,12 @@ public partial class MainWindow : Window
                     Recipe: _repository.LoadLatestTemperatureLimit(),
                     Stats: _repository.LoadDailyStats(DateTime.Today));
             });
+            if (_closing) return;
+            _sessionStartTask = Task.Run(DatabaseService.StartAppSession);
+            var sessionId = await _sessionStartTask;
+            if (_closing) return;
+            _sessionId = sessionId;
+            _nextSessionHeartbeat = DateTime.Now.AddSeconds(5);
             _simulation.LoadState(data.Machines, data.Orders, data.Downtimes);
             _databaseReady = true;
             _simulation.ApplyDefectReasons(data.Reasons);
@@ -134,11 +156,13 @@ public partial class MainWindow : Window
     private void BtnStart_Click(object sender, RoutedEventArgs e)
     {
         if (_isRunning) return;
+        _singleHmiState = "運轉中";
         _isRunning = true; _timer.Start(); StatusLight.Fill = Brushes.LimeGreen; StatusText.Text = "運轉中"; AddLog("單機 HMI 模擬啟動");
     }
     private void BtnStop_Click(object sender, RoutedEventArgs e)
     {
         _isRunning = false;
+        _singleHmiState = "運轉中";
         StatusLight.Fill = Brushes.Yellow; StatusText.Text = "待機"; AddLog("單機 HMI 模擬停止");
     }
 
@@ -171,6 +195,8 @@ public partial class MainWindow : Window
     }
     private void OnTimerTick(object? sender, EventArgs e)
     {
+        if (_sessionId.HasValue && DateTime.Now >= _nextSessionHeartbeat && (_sessionHeartbeat is null || _sessionHeartbeat.IsCompleted))
+            _ = UpdateSessionHeartbeatAsync(_sessionId.Value);
         if (_isRunning) TickSingleMachineHmi();
         var result = _simulation.Tick();
         _totalGood += result.GoodAdded;
@@ -190,34 +216,53 @@ public partial class MainWindow : Window
         UpdateWorkOrderActionButtons();
     }
 
+    private async Task UpdateSessionHeartbeatAsync(long id)
+    {
+        _nextSessionHeartbeat = DateTime.Now.AddSeconds(5);
+        var seen = DateTime.Now;
+        _sessionHeartbeat = Task.Run(() => DatabaseService.TouchAppSession(id, seen));
+        try { await _sessionHeartbeat; }
+        catch (Exception ex) { if (!_closing) ReportDatabaseIssue("更新程式工作階段", ex); }
+    }
+
     private void TickSingleMachineHmi()
     {
-        double temp = _random.Next(60, 130), pressure = Math.Round(_random.NextDouble() * 9 + 1, 1);
+        _singleTemperature = Math.Clamp(_singleTemperature + (_random.NextDouble() - 0.5) * 6
+            + (95 - _singleTemperature) * 0.015, 60, 125);
+        _singlePressure = Math.Clamp(_singlePressure + (_random.NextDouble() - 0.5) * 0.3
+            + (5.5 - _singlePressure) * 0.08, 3.5, 7.5);
+        double temp = _singleTemperature, pressure = _singlePressure;
         double limit = double.TryParse(TempLimitInput.Text, out var parsed) ? parsed : 100;
-        TempValue.Text = temp.ToString("F0"); PressureValue.Text = pressure.ToString("F1");
+        TempValue.Text = temp.ToString("F1"); PressureValue.Text = pressure.ToString("F1");
         if (_tempValues.Count >= 30) { _tempValues.RemoveAt(0); _timeLabels.RemoveAt(0); }
         _tempValues.Add(temp); _timeLabels.Add(DateTime.Now.ToString("HH:mm:ss")); XAxes[0].Labels = _timeLabels.ToList();
-        if (temp >= limit)
+        var state = _singleHmiState switch
         {
-            StatusLight.Fill = Brushes.Red; StatusText.Text = "異常";
+            "異常" when temp >= limit - 3 => "異常",
+            "警告" when temp < limit => temp < limit - 13 ? "運轉中" : "警告",
+            _ => temp >= limit ? "異常" : temp >= limit - 10 || (_singleHmiState == "異常" && temp >= limit - 13)
+                ? "警告" : "運轉中"
+        };
+        StatusLight.Fill = state == "異常" ? Brushes.Red : state == "警告" ? Brushes.Yellow : Brushes.LimeGreen;
+        StatusText.Text = state;
+        if (state == _singleHmiState) return;
+        var previousState = _singleHmiState;
+        _singleHmiState = state;
+        if (state == "異常")
+        {
             AddLog($"⚠ 溫度異常：{temp:F0}°C 超過上限 {limit}°C");
-            if (SaveEventLog("ALARM", temp, "機台 A")) _todayAlarms++;
-            if (!_alarmActive)
-            {
-                ShowAlert($"機台 A 溫度異常：{temp:F0}°C");
-                AddToast(AppToastSeverity.Error, "機台 A · 異常", $"溫度 {temp:F1}°C　壓力 {pressure:F1} bar　{DateTime.Now:HH:mm:ss}");
-            }
-            _warningActive = false;
-            _alarmActive = true;
+            if (SaveEventLog("ALARM", Math.Round(temp, 1), "機台 A")) _todayAlarms++;
+            ShowAlert($"機台 A 溫度異常：{temp:F0}°C");
+            AddToast(AppToastSeverity.Error, "機台 A · 異常", $"溫度 {temp:F1}°C　壓力 {pressure:F1} bar　{DateTime.Now:HH:mm:ss}");
         }
-        else if (temp >= limit - 10)
+        else if (state == "警告")
         {
-            _alarmActive = false; StatusLight.Fill = Brushes.Yellow; StatusText.Text = "警告";
-            SaveEventLog("WARNING", temp, "機台 A");
-            if (!_warningActive) AddToast(AppToastSeverity.Warning, "機台 A · 警告", $"溫度 {temp:F1}°C　壓力 {pressure:F1} bar　{DateTime.Now:HH:mm:ss}");
-            _warningActive = true;
+            if (previousState == "異常") { AddLog("溫度異常已解除，目前為警告"); return; }
+            AddLog($"溫度警告：{temp:F0}°C");
+            SaveEventLog("WARNING", Math.Round(temp, 1), "機台 A");
+            AddToast(AppToastSeverity.Warning, "機台 A · 警告", $"溫度 {temp:F1}°C　壓力 {pressure:F1} bar　{DateTime.Now:HH:mm:ss}");
         }
-        else { _alarmActive = false; _warningActive = false; StatusLight.Fill = Brushes.LimeGreen; StatusText.Text = "運轉中"; }
+        else AddLog("單機 HMI 已恢復正常");
     }
 
     private async void CreateWorkOrder_Click(object sender, RoutedEventArgs e)

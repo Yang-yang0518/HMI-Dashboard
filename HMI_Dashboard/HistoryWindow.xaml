@@ -35,7 +35,7 @@
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="編號" Binding="{Binding Id}" Width="60"/>
                             <DataGridTextColumn Header="事件類型" Binding="{Binding EventType}" Width="100"/>
-                            <DataGridTextColumn Header="溫度數值 (°C)" Binding="{Binding Value}" Width="120"/>
+                            <DataGridTextColumn Header="溫度數值 (°C)" Binding="{Binding Value, StringFormat={}{0:F1}}" Width="120"/>
                             <DataGridTextColumn Header="發生時間" Binding="{Binding OccurredAt}" Width="*"/>
                             <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="100"/>
                             <DataGridTextColumn Header="工單" Binding="{Binding WorkOrderNo}" Width="120"/>
@@ -141,7 +141,7 @@
                             <DataGrid x:Name="LotEventGrid" IsReadOnly="True" AutoGenerateColumns="False">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="類型" Binding="{Binding EventType}" Width="110"/>
-                                    <DataGridTextColumn Header="數值" Binding="{Binding Value}" Width="100"/>
+                                    <DataGridTextColumn Header="數值" Binding="{Binding Value, StringFormat={}{0:F1}}" Width="100"/>
                                     <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="120"/>
                                     <DataGridTextColumn Header="時間" Binding="{Binding OccurredAt}" Width="*"/>
                                 </DataGrid.Columns>

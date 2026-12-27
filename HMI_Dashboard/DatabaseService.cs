@@ -56,6 +56,32 @@ IF OBJECT_ID('dbo.ProductionRecord','U') IS NULL CREATE TABLE dbo.ProductionReco
             command.ExecuteNonQuery();
             ApplyMigration(connection, "003_LotTrace.sql");
             ApplyMigration(connection, "004_Downtime.sql");
+            ApplyMigration(connection, "005_AppSession.sql");
+        }
+        catch (Exception ex) { throw DatabaseErrors.Wrap(ex); }
+    }
+
+    public static long StartAppSession()
+    {
+        try
+        {
+            using var connection = OpenConnection();
+            using var command = new SqlCommand("INSERT dbo.AppSession(StartedAt,LastSeenAt) OUTPUT INSERTED.Id VALUES(@now,@now)", connection);
+            command.Parameters.Add("@now", System.Data.SqlDbType.DateTime2).Value = DateTime.Now;
+            return Convert.ToInt64(command.ExecuteScalar());
+        }
+        catch (Exception ex) { throw DatabaseErrors.Wrap(ex); }
+    }
+
+    public static void TouchAppSession(long id, DateTime seenAt)
+    {
+        try
+        {
+            using var connection = OpenConnection();
+            using var command = new SqlCommand("UPDATE dbo.AppSession SET LastSeenAt=CASE WHEN LastSeenAt<@seen THEN @seen ELSE LastSeenAt END WHERE Id=@id", connection);
+            command.Parameters.Add("@id", System.Data.SqlDbType.BigInt).Value = id;
+            command.Parameters.Add("@seen", System.Data.SqlDbType.DateTime2).Value = seenAt;
+            command.ExecuteNonQuery();
         }
         catch (Exception ex) { throw DatabaseErrors.Wrap(ex); }
     }

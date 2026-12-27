@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows;
@@ -185,7 +186,7 @@ public partial class HistoryWindow : Window
             using var writer = new StreamWriter(dialog.FileName, false, Encoding.UTF8);
             writer.WriteLine("編號,事件類型,溫度數值,發生時間,機台,工單,批號");
             foreach (DataRow row in _currentData.Rows)
-                writer.WriteLine(string.Join(",", new[] { row["Id"], row["EventType"], row["Value"], row["OccurredAt"], row["MachineName"], row["WorkOrderNo"], row["LotNo"] }.Select(Csv)));
+                writer.WriteLine(string.Join(",", new[] { row["Id"], row["EventType"], EventTemperature(row["Value"]), row["OccurredAt"], row["MachineName"], row["WorkOrderNo"], row["LotNo"] }.Select(Csv)));
             DialogService.ShowInfo(this, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
         }
         catch (Exception ex)
@@ -327,7 +328,7 @@ public partial class HistoryWindow : Window
                 writer.WriteLine("批號,類型,數值,機台,時間");
                 foreach (var entry in details)
                     foreach (DataRow row in entry.Details.Events.Rows)
-                        writer.WriteLine(string.Join(",", new object[] { entry.Lot, row["EventType"], row["Value"], row["MachineName"], row["OccurredAt"] }.Select(Csv)));
+                        writer.WriteLine(string.Join(",", new object[] { entry.Lot, row["EventType"], EventTemperature(row["Value"]), row["MachineName"], row["OccurredAt"] }.Select(Csv)));
             });
             DialogService.ShowInfo(this, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
         }
@@ -340,6 +341,9 @@ public partial class HistoryWindow : Window
     }
 
     private static string Csv(object value) => $"\"{(value == DBNull.Value ? "" : value.ToString())?.Replace("\"", "\"\"")}\"";
+
+    private static string EventTemperature(object value) => value == DBNull.Value ? "" :
+        Convert.ToDouble(value, CultureInfo.InvariantCulture).ToString("F1", CultureInfo.InvariantCulture);
 
     private static string FriendlyDatabaseMessage(Exception exception) => exception is DatabaseOperationException
         ? exception.Message

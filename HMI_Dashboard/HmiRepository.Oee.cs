@@ -75,6 +75,20 @@ public sealed partial class HmiRepository
         using (var reader = cmd.ExecuteReader())
             while (reader.Read())
                 if (!reader.IsDBNull(0)) orders.Add(new(reader.GetString(0), reader.GetDateTime(1), reader.GetDateTime(2)));
+        DateTime? firstSession;
+        using (var cmd = Command("SELECT MIN(StartedAt) FROM dbo.AppSession"))
+        {
+            var value = cmd.ExecuteScalar();
+            firstSession = value is DateTime date ? date : null;
+        }
+        var sessionIntervals = new List<Interval>();
+        if (firstSession is null || firstSession > start)
+            sessionIntervals.Add(new(start, firstSession is null || firstSession > endExclusive ? endExclusive : firstSession.Value));
+        using (var cmd = Command(@"SELECT StartedAt,LastSeenAt FROM dbo.AppSession
+            WHERE StartedAt<@end AND LastSeenAt>@start"))
+        using (var reader = cmd.ExecuteReader())
+            while (reader.Read()) sessionIntervals.Add(new(reader.GetDateTime(0), reader.GetDateTime(1)));
+        var sessions = Merge(sessionIntervals, start, endExclusive);
         var stops = new List<StopInterval>();
         var details = new List<DowntimeDetail>();
         using (var cmd = Command(@"SELECT d.MachineId,m.MachineName,d.WorkOrderNo,r.ReasonName,r.Category,
@@ -108,7 +122,8 @@ public sealed partial class HmiRepository
         OeeMetric Measure(string id, string name, DateTime from, DateTime to)
         {
             to = to < now ? to : now;
-            var work = Merge(orders.Where(o => o.Machine == id).Select(o => new Interval(o.Start, o.End)), from, to);
+            var orderTimes = Merge(orders.Where(o => o.Machine == id).Select(o => new Interval(o.Start, o.End)), from, to);
+            var work = Intersect(orderTimes, sessions);
             var planned = Merge(stops.Where(s => s.Machine == id && s.Planned).Select(s => new Interval(s.Start, s.End)), from, to);
             var allStops = Merge(stops.Where(s => s.Machine == id).Select(s => new Interval(s.Start, s.End)), from, to);
             double workSeconds = Seconds(work);
@@ -148,6 +163,19 @@ public sealed partial class HmiRepository
         return result;
     }
     private static double Seconds(IEnumerable<Interval> intervals) => intervals.Sum(i => (i.End - i.Start).TotalSeconds);
+    private static List<Interval> Intersect(List<Interval> a, List<Interval> b)
+    {
+        var result = new List<Interval>();
+        int i = 0, j = 0;
+        while (i < a.Count && j < b.Count)
+        {
+            var start = a[i].Start > b[j].Start ? a[i].Start : b[j].Start;
+            var end = a[i].End < b[j].End ? a[i].End : b[j].End;
+            if (end > start) result.Add(new(start, end));
+            if (a[i].End < b[j].End) i++; else j++;
+        }
+        return result;
+    }
     private static double IntersectionSeconds(List<Interval> a, List<Interval> b)
     {
         double seconds = 0;

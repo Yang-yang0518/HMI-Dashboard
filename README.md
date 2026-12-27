@@ -53,14 +53,15 @@
 
 ### OEE 計算
 ```
-計畫生產時間 = 機台有工單的期間 − 計畫停機時間
+有效工單期間 = 工單期間與 AppSession 執行區間的交集
+計畫生產時間 = 有效工單期間 − 交集內的計畫停機時間
 可用率 = 運轉時間 ÷ 計畫生產時間
 效能率 = 實際產出 ÷ （運轉時間 × 基準產能，每秒 4 件）
 良率   = 良品 ÷ 總產量
 OEE    = 可用率 × 效能率 × 良率
 全線 OEE = 各機台 OEE 依計畫生產時間加權平均
 ```
-重疊的工單與停機區間會先合併再計算，避免時間被重複計入。
+運轉時間為有效工單期間扣除所有停機時間。程式每 5 秒更新工作階段的 LastSeenAt，正常關閉時再更新一次，異常中止時以最後更新時間為準。第一筆 AppSession 開始前的舊資料維持原算法。重疊的工單、工作階段與停機區間會先合併再計算，避免重複計時。
 
 ## 系統架構
 ```mermaid
@@ -170,6 +171,11 @@ erDiagram
         float TempLimit
         float PressureLimit
     }
+    AppSession {
+        bigint Id PK
+        datetime2 StartedAt
+        datetime2 LastSeenAt
+    }
 ```
 
 | 資料表 | 用途 |
@@ -182,6 +188,7 @@ erDiagram
 | DowntimeRecord | 停機紀錄（機台、原因、起迄時間、持續秒數、來源：系統自動／手動） |
 | EventLog | 異常與警告事件（類型、溫度、機台、工單、批號、時間） |
 | Recipe | 機台配方設定（溫度上限、壓力上限） |
+| AppSession | 程式執行區間與最後回報時間 |
 | SchemaMigration | 一次性資料轉換的執行標記 |
 
 工單狀態：待開始 → 生產中 → 已完成（達標自動）／已結束（手動）。
@@ -198,7 +205,7 @@ erDiagram
      }
    }
    ```
-3. 資料表與預設資料會在程式啟動時自動建立或升級（可重複執行、舊資料不會遺失）；也可依序手動執行 `Database/001` 到 `004` 的 SQL 腳本。
+3. 資料表與預設資料會在程式啟動時自動建立或升級（可重複執行、舊資料不會遺失）；也可依序手動執行 `Database/001` 到 `005` 的 SQL 腳本。`001` 建立工單與產出等資料表，`002` 升級主檔，`003` 加入批號追溯，`004` 加入停機紀錄，`005` 建立程式工作階段表。
 4. 用 Visual Studio 開啟 `HMI_Dashboard.sln` 並執行，或在專案資料夾執行 `dotnet run`。
 
 **快速體驗**
@@ -239,7 +246,8 @@ HMI-Dashboard/
 │  ├─ 001_MES_Schema.sql        工單與產出紀錄
 │  ├─ 002_MasterData.sql        基本資料主檔與舊資料轉換
 │  ├─ 003_LotTrace.sql          批號、不良明細與追溯欄位
-│  └─ 004_Downtime.sql          停機原因與停機紀錄
+│  ├─ 004_Downtime.sql          停機原因與停機紀錄
+│  └─ 005_AppSession.sql        程式工作階段
 ├─ HMI_Dashboard/
 │  ├─ MainWindow.xaml(.cs)      產線總覽、單機 HMI、基本資料
 │  ├─ HistoryWindow.xaml(.cs)   歷史查詢（警報、生產、批號追溯）
