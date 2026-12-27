@@ -307,17 +307,21 @@ KPI 卡片（今日產量、良率、OEE、異常次數）、四台機台的即�
 
 <img src="docs/images/03-single-hmi-toast.png" alt="單機 HMI 與 Toast 通知" width="900" />
 
+同時推送 Windows 系統警報通知：
+
+<img src="docs/images/16-windows-notification.png" alt="Windows 系統警報通知" width="380" />
+
 ### 歷史查詢：警報事件
+依日期範圍、機台、工單篩選，列出事件類型、溫度數值、發生時間、機台、工單與批號。
+
 <img src="docs/images/04-history-alarm.png" alt="歷史查詢 警報事件" width="900" />
 
 ### 歷史查詢：生產紀錄
-依工單、機台與日期查詢，並統計總良品、總不良與整體良率。
+依日期範圍、機台、工單與批號查詢，並統計總良品、總不良與整體良率。
 
 <img src="docs/images/05-history-production.png" alt="歷史查詢 生產紀錄" width="900" />
 
 ### CSV 匯出
-<img src="docs/images/06-csv-export.png" alt="CSV 匯出完成" width="900" />
+匯出的生產紀錄 CSV 以 Excel 開啟，中文顯示正常，並包含批號欄位：
 
-匯出的 CSV 以 Excel 開啟，中文顯示正常：
-
-<img src="docs/images/07-csv-excel.png" alt="CSV 以 Excel 開啟" width="520" />
+<img src="docs/images/07-csv-excel.png" alt="CSV 以 Excel 開啟" width="700" />
