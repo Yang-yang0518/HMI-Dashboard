@@ -156,3 +156,29 @@ internal sealed class WorkOrderEditor : DataEntryWindow
         return true;
     }
 }
+
+internal sealed class MachineAssignmentWindow : DataEntryWindow
+{
+    private readonly Wpf.ComboBox _machine = new();
+    public string? MachineId => (_machine.SelectedItem as Wpf.ComboBoxItem)?.Tag as string;
+
+    public MachineAssignmentWindow(Window owner, IReadOnlyList<MachineCard> machines) : base(owner, "指派機台")
+    {
+        _machine.Items.Add(new Wpf.ComboBoxItem { Content = "自動（第一台閒置機台）" });
+        foreach (var machine in machines)
+            _machine.Items.Add(new Wpf.ComboBoxItem
+            {
+                Content = $"{machine.Name}（{machine.Status}）",
+                Tag = machine.MachineId,
+                IsEnabled = machine.Status == "待機" && machine.CurrentWorkOrderNo == "—"
+            });
+        _machine.SelectedIndex = 0;
+        AddField("選擇機台", _machine);
+        AddActions(() =>
+        {
+            if (_machine.SelectedItem is Wpf.ComboBoxItem { IsEnabled: true }) return true;
+            ErrorText.Text = "請選擇待機中的機台。";
+            return false;
+        });
+    }
+}

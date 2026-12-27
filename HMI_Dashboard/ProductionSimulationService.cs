@@ -38,6 +38,9 @@ public sealed class ProductionSimulationService
 
     public void ApplyMachines(IReadOnlyList<MasterDataRow> definitions)
     {
+        var names = definitions.ToDictionary(row => row.Code, row => row.Name);
+        foreach (var order in WorkOrders)
+            if (order.MachineId is not null && names.TryGetValue(order.MachineId, out var name)) order.MachineName = name;
         var active = definitions.Where(row => row.IsActive).OrderBy(row => row.SortOrder).ThenBy(row => row.Code).ToList();
         foreach (var machine in Machines.ToList())
         {
@@ -127,6 +130,7 @@ public sealed class ProductionSimulationService
                 if (machine is null || !_repository.TryRecoverRunningWorkOrder(order.WorkOrderNo, machine.MachineId))
                     throw new InvalidOperationException($"無法恢復工單 {order.WorkOrderNo} 的機台指派。");
                 order.MachineId = machine.MachineId;
+                order.MachineName = machine.Name;
             }
             Assign(machine, order);
             var lot = _repository.RecoverLot(order.WorkOrderNo, machine.MachineId, order.TargetQuantity - order.Completed, LotSize);
@@ -135,7 +139,7 @@ public sealed class ProductionSimulationService
         RestoreDowntimes(downtimes);
     }
 
-    public bool TryStartWorkOrder(string workOrderNo, out string message)
+    public bool TryStartWorkOrder(string workOrderNo, string? machineId, out string message)
     {
         var order = WorkOrders.FirstOrDefault(item => item.WorkOrderNo == workOrderNo);
         if (order is null) { message = "找不到所選工單，請重新整理後再試。"; return false; }
@@ -144,16 +148,18 @@ public sealed class ProductionSimulationService
         if (order.Status != "待開始") { message = "只有待開始的工單可以開始"; return false; }
         if (_reasons.Count == 0) { message = "請先啟用至少一個不良原因。"; return false; }
         if (order.Completed >= order.TargetQuantity) { message = "工單產量已達目標，無法開始。"; return false; }
-        var machine = Machines.FirstOrDefault(item => item.Status == "待機" && item.CurrentWorkOrderNo == "—");
-        if (machine is null) { message = "目前沒有待機中的機台，請稍後再試"; return false; }
+        var machine = Machines.FirstOrDefault(item => (machineId is null || item.MachineId == machineId)
+            && item.Status == "待機" && item.CurrentWorkOrderNo == "—");
+        if (machine is null) { message = "該機台目前無法使用，請重新選擇"; return false; }
         var lot = _repository.TryStartWorkOrder(order.WorkOrderNo, machine.MachineId, Math.Min(LotSize, order.TargetQuantity - order.Completed));
         if (lot is null)
         {
-            message = "工單或機台狀態已變更，請重新整理後再試。";
+            message = "該機台目前無法使用，請重新選擇";
             return false;
         }
 
         order.MachineId = machine.MachineId;
+        order.MachineName = machine.Name;
         order.Status = "生產中";
         order.StartedAt ??= DateTime.Now;
         order.EndedAt = null;

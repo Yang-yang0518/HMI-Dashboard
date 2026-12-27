@@ -1,4 +1,5 @@
 using LiveChartsCore;
+using LiveChartsCore.Measure;
 using LiveChartsCore.SkiaSharpView;
 using LiveChartsCore.SkiaSharpView.Painting;
 using SkiaSharp;
@@ -15,8 +16,11 @@ public partial class HistoryWindow
     private void InitializeOeeControls()
     {
         OeeStartDate.SelectedDate = OeeEndDate.SelectedDate = DateTime.Today;
-        OeeChart.LegendTextPaint = new SolidColorPaint(new SKColor(229, 231, 235));
-        OeeChart.LegendBackgroundPaint = new SolidColorPaint(new SKColor(31, 41, 55));
+        OeeChart.LegendTextPaint = new SolidColorPaint(new SKColor(203, 213, 225));
+        OeeChart.LegendBackgroundPaint = new SolidColorPaint(SKColors.Transparent);
+        OeeChart.TooltipTextPaint = new SolidColorPaint(new SKColor(203, 213, 225));
+        OeeChart.TooltipBackgroundPaint = new SolidColorPaint(new SKColor(30, 41, 59));
+        OeeChart.FindingStrategy = FindingStrategy.CompareAllTakeClosest;
         Loaded += OeeLoaded;
     }
 
@@ -52,19 +56,28 @@ public partial class HistoryWindow
             var series = new List<ISeries>();
             foreach (var group in report.Trend.GroupBy(t => (t.MachineId, t.MachineName)))
             {
-                var color = colors[series.Count % colors.Length];
+                var zeroOnly = group.All(t => t.Oee == 0);
+                var color = zeroOnly ? new SKColor(100, 116, 139, 150) : colors[series.Count % colors.Length];
+                var machineName = group.Key.MachineName;
                 series.Add(new LineSeries<double>
                 {
-                    Name = group.Key.MachineName,
+                    Name = machineName,
                     Values = group.OrderBy(t => t.Day).Select(t => t.Oee).ToArray(),
-                    Stroke = new SolidColorPaint(color, 2), Fill = null, GeometrySize = 5
+                    Stroke = new SolidColorPaint(color, 2), Fill = null, GeometrySize = 6,
+                    GeometryFill = new SolidColorPaint(color), GeometryStroke = new SolidColorPaint(color, 1),
+                    LineSmoothness = 0.65, ZIndex = zeroOnly ? 0 : 1,
+                    XToolTipLabelFormatter = _ => LiveCharts.IgnoreToolTipLabel,
+                    YToolTipLabelFormatter = point => $"{machineName}  {(point.Index >= 0 && point.Index < days.Count ? days[point.Index].ToString("yyyy-MM-dd") : "")}  {point.Coordinate.PrimaryValue:P1}"
                 });
             }
             OeeChart.Series = series;
             OeeChart.XAxes = new[] { new Axis { Labels = days.Select(d => d.ToString("MM/dd")).ToArray(),
-                LabelsPaint = new SolidColorPaint(new SKColor(156,163,175)) } };
-            OeeChart.YAxes = new[] { new Axis { MinLimit = 0, MaxLimit = 1, Labeler = value => value.ToString("P0"),
-                LabelsPaint = new SolidColorPaint(new SKColor(156,163,175)) } };
+                TextSize = 12, LabelsPaint = new SolidColorPaint(new SKColor(203, 213, 225)),
+                SeparatorsPaint = new SolidColorPaint(new SKColor(71, 85, 105, 90)) { StrokeThickness = 1 } } };
+            OeeChart.YAxes = new[] { new Axis { MinLimit = 0, MaxLimit = 1, MinStep = 0.2, ForceStepToMin = true,
+                TextSize = 12, Labeler = value => value.ToString("P0"),
+                LabelsPaint = new SolidColorPaint(new SKColor(203, 213, 225)),
+                SeparatorsPaint = new SolidColorPaint(new SKColor(71, 85, 105, 120)) { StrokeThickness = 1 } } };
         }
         catch (Exception ex) { ReportOeeError("查詢稼動分析", ex); }
         finally { OeeQueryButton.Content = "查詢"; OeeQueryButton.IsEnabled = true; }

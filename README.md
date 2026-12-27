@@ -1,25 +1,44 @@
 # 產線設備監控系統（MES / HMI Dashboard）
 
-以 C# WPF 開發的產線監控模擬系統。從單機 HMI 人機介面出發，擴充為具備「工單、多機台、產量、良率、OEE」的 MES（製造執行系統）簡化版，模擬製造現場從派工、生產、異常警報到報表追溯的核心流程。
+以 C# WPF 開發的產線監控模擬系統。從單機 HMI 人機介面出發，逐步擴充為 MES（製造執行系統）簡化版，涵蓋「基本資料、工單派工、多機台監控、批號追溯、停機管理、OEE 稼動分析、歷史查詢與報表」，模擬製造現場從派工、生產、異常警報、品質追溯到績效分析的核心流程。
 
 > 所有機台資料皆為程式模擬，未連接實體設備。
 
 ## 技術堆疊
 - C# WPF（.NET 8）
 - MaterialDesignInXamlToolkit（深色主題）
-- LiveChartsCore.SkiaSharpView.WPF（即時折線圖）
+- LiveChartsCore.SkiaSharpView.WPF（即時折線圖、OEE 趨勢圖）
 - SQL Server + Microsoft.Data.SqlClient（全程使用參數化查詢）
 
 ## 功能說明
 
+### 基本資料管理
+- 四個主檔：**產品、機台、不良原因、停機原因**，皆可新增、編輯、停用／啟用（不提供實體刪除，保留歷史資料完整）
+- 即時搜尋（代碼或名稱）、可切換是否顯示已停用資料
+- 驗證：代碼必填、不可重複、建立後不可修改；生產中的機台不可停用
+- 機台由主檔載入，新增或停用後產線總覽即時反映，不需重啟程式
+
 ### 產線總覽（MES）
-- **KPI 卡片**：今日產量、今日良率、OEE（簡化）、今日異常次數，每秒更新
-- **多機台即時狀態**：4 台模擬機台，顯示狀態（運轉中／警告／異常／待機）、溫度、壓力與目前工單
-- **工單管理**：建立工單、開始工單（自動指派閒置機台）、手動結束工單，列表即時顯示產量、目標、完成進度、良品與不良
+- **KPI 卡片**：今日產量、今日良率、OEE（各機台依計畫生產時間加權）、今日異常次數，每秒更新
+- **多機台即時狀態**：顯示狀態（運轉中／警告／異常／待機／停機）、溫度、壓力、目前工單與各機台今日 OEE
+- **工單管理**：以下拉選單選擇產品建立工單，開始工單時可選擇指派機台（或自動指派第一台閒置機台），列表即時顯示產量、目標、完成進度、良品與不良
 - **自動完成**：產量達到目標數量時，工單自動變為「已完成」，機台回到待機
 - **異常處理**：機台溫度超過上限或隨機發生故障時進入「異常」，暫停產出、寫入事件紀錄，約 10 秒後自動恢復
-- **斷電重啟恢復**：重新啟動程式時，自動恢復「生產中」的工單、機台指派與已累積的產量
+- **斷電重啟恢復**：重新啟動程式時，自動恢復「生產中」的工單、機台指派、批號、停機狀態與已累積的產量
 - **應用內 Toast 通知**＋ **Windows 系統警報通知**：警告與異常事件即時提示
+
+### 批號與品質追溯
+- 工單開始時自動建立批號（格式 `LOT-yyMMdd-001`），每批預設 50 件，滿批自動結案並開下一批，最後一批可小於 50
+- 不良品依原因代碼記錄（外觀瑕疵、尺寸不良、功能異常等），同批號同原因自動合併
+- **批號追溯查詢**：輸入批號或工單號，查看批號清單、摘要、不良原因分布、期間警報與警告、產量紀錄
+- 工單列表可一鍵「查看批號」，直接跳到該工單的追溯結果
+- 追溯結果可匯出 CSV
+
+### 停機管理與 OEE 稼動分析
+- **自動停機紀錄**：機台因溫度超限或故障進入異常時，自動建立「設備故障」停機紀錄，恢復後記錄結束時間與持續秒數
+- **手動停機／復機**：機台卡片可選擇停機原因與備註，停機期間暫停產出，工單維持生產中
+- **每台機台 OEE**：資料取自資料庫的工單期間、停機紀錄與產量紀錄，重啟程式後數字延續
+- **稼動分析**：機台摘要（計畫生產時間、運轉時間、計畫與非計畫停機、可用率、效能率、良率、OEE）、停機明細、停機原因統計（次數、時間、占比）、OEE 日趨勢折線圖，可匯出 CSV
 
 ### 單機 HMI
 - 即時溫度／壓力數值與折線圖（每秒刷新）
@@ -28,66 +47,121 @@
 
 ### 歷史查詢
 - **警報事件**：日期範圍、機台、工單篩選，統計異常與警告筆數
-- **生產紀錄**：依日期範圍、機台、工單查詢，顯示良品、不良、良率與整體統計
+- **生產紀錄**：日期範圍、機台、工單、批號篩選，顯示良品、不良、良率與整體統計
+- **批號追溯**、**稼動分析**：見上方說明
 - **CSV 匯出**：檔名自動帶時間戳記，UTF-8（含 BOM），可直接用 Excel 開啟
 
-### OEE 計算（簡化版）
+### OEE 計算
 ```
-OEE = 可用率 × 效能率 × 良率
-可用率 = 機台運轉時間 ÷ 總監控時間
-效能率 = 實際產出 ÷ 運轉時間的基準產能（每秒 4 件）
+計畫生產時間 = 機台有工單的期間 − 計畫停機時間
+可用率 = 運轉時間 ÷ 計畫生產時間
+效能率 = 實際產出 ÷ （運轉時間 × 基準產能，每秒 4 件）
 良率   = 良品 ÷ 總產量
+OEE    = 可用率 × 效能率 × 良率
+全線 OEE = 各機台 OEE 依計畫生產時間加權平均
 ```
+重疊的工單與停機區間會先合併再計算，避免時間被重複計入。
 
 ## 系統架構
 ```mermaid
 flowchart LR
-    UI[MainWindow / HistoryWindow<br/>WPF 介面] --> SIM[ProductionSimulationService<br/>機台與產線模擬]
+    UI[MainWindow / HistoryWindow<br/>WPF 介面] --> SIM[ProductionSimulationService<br/>機台、批號、停機模擬]
     UI --> REPO[HmiRepository<br/>資料存取]
     SIM --> REPO
     REPO --> DB[(SQL Server<br/>HMI)]
-    CFG[appsettings.json] --> DBS[DatabaseService<br/>連線與資料表建立]
+    CFG[appsettings.json] --> DBS[DatabaseService<br/>連線與資料表升級]
     DBS --> DB
     REPO --> DBS
 ```
 
 | 元件 | 職責 |
 |------|------|
-| MainWindow | 產線總覽、單機 HMI、工單操作、KPI 與通知 |
-| HistoryWindow | 警報事件與生產紀錄查詢、CSV 匯出 |
-| ProductionSimulationService | 機台狀態、讀數、產出、異常與恢復、工單完成判斷 |
-| HmiRepository | 所有資料庫讀寫（參數化 SQL） |
-| DatabaseService | 讀取連線設定、啟動時自動建立或升級資料表 |
+| MainWindow | 產線總覽、單機 HMI、基本資料、工單與停機操作、KPI 與通知 |
+| HistoryWindow | 警報事件、生產紀錄、批號追溯、稼動分析與 CSV 匯出 |
+| MasterDataView / DataEntryWindows | 基本資料的列表、搜尋、新增與編輯視窗 |
+| ProductionSimulationService | 機台狀態、讀數、產出、異常與恢復、批號與不良原因、停機、工單完成判斷 |
+| HmiRepository（partial：Lots、Downtime、Oee） | 所有資料庫讀寫（參數化 SQL）、批號、停機與 OEE 查詢 |
+| DatabaseService | 讀取連線設定、啟動時自動建立或升級資料表（可重複執行） |
 | DialogService | 統一的提示、確認與輸入對話框 |
 
 ## 資料庫結構
 ```mermaid
 erDiagram
-    WorkOrder ||--o{ ProductionRecord : "產出紀錄"
-    WorkOrder ||--o{ EventLog : "發生事件"
+    Product ||--o{ WorkOrder : "產品"
+    WorkOrder ||--o{ Lot : "分批"
+    WorkOrder ||--o{ ProductionRecord : "產出"
+    Lot ||--o{ ProductionRecord : "批號產出"
+    Lot ||--o{ DefectRecord : "不良明細"
+    Lot ||--o{ EventLog : "批號事件"
+    DefectReason ||--o{ DefectRecord : "原因"
+    Machine ||--o{ DowntimeRecord : "停機"
+    DowntimeReason ||--o{ DowntimeRecord : "原因"
+    WorkOrder ||--o{ DowntimeRecord : "發生於"
+    Product {
+        nvarchar ProductCode PK
+        nvarchar ProductName
+        bit IsActive
+    }
+    Machine {
+        nvarchar MachineId PK
+        nvarchar MachineName
+        nvarchar LineName
+        bit IsActive
+    }
     WorkOrder {
         nvarchar WorkOrderNo PK
-        nvarchar Product
+        nvarchar ProductCode FK
         int TargetQuantity
         nvarchar Status
         nvarchar MachineId
         datetime2 StartedAt
         datetime2 EndedAt
     }
+    Lot {
+        nvarchar LotNo PK
+        nvarchar WorkOrderNo FK
+        int PlannedQuantity
+        int GoodQuantity
+        int DefectQuantity
+        nvarchar Status
+    }
     ProductionRecord {
         bigint Id PK
         nvarchar WorkOrderNo FK
-        nvarchar MachineName
+        nvarchar LotNo FK
         int GoodQuantity
         int DefectQuantity
         datetime2 RecordedAt
+    }
+    DefectReason {
+        nvarchar ReasonCode PK
+        nvarchar ReasonName
+    }
+    DefectRecord {
+        bigint Id PK
+        nvarchar LotNo FK
+        nvarchar ReasonCode FK
+        int Quantity
+    }
+    DowntimeReason {
+        nvarchar ReasonCode PK
+        nvarchar ReasonName
+        nvarchar Category
+    }
+    DowntimeRecord {
+        bigint Id PK
+        nvarchar MachineId FK
+        nvarchar ReasonCode FK
+        datetime2 StartedAt
+        datetime2 EndedAt
+        nvarchar Source
     }
     EventLog {
         int Id PK
         nvarchar EventType
         float Value
         nvarchar MachineName
-        nvarchar WorkOrderNo
+        nvarchar LotNo FK
         datetime2 OccurredAt
     }
     Recipe {
@@ -95,16 +169,20 @@ erDiagram
         nvarchar MachineName
         float TempLimit
         float PressureLimit
-        datetime2 SavedAt
     }
 ```
 
 | 資料表 | 用途 |
 |--------|------|
+| Product / Machine / DefectReason / DowntimeReason | 基本資料主檔（支援停用，不實體刪除） |
 | WorkOrder | 工單（產品、目標數量、狀態、指派機台、起迄時間） |
-| ProductionRecord | 產出紀錄（工單、機台、良品、不良、時間） |
-| EventLog | 異常與警告事件（類型、溫度、機台、工單、時間） |
+| Lot | 批號（工單分批、批次數量、良品、不良、狀態） |
+| ProductionRecord | 產出紀錄（工單、批號、機台、良品、不良、時間） |
+| DefectRecord | 不良明細（批號、不良原因、數量） |
+| DowntimeRecord | 停機紀錄（機台、原因、起迄時間、持續秒數、來源：系統自動／手動） |
+| EventLog | 異常與警告事件（類型、溫度、機台、工單、批號、時間） |
 | Recipe | 機台配方設定（溫度上限、壓力上限） |
+| SchemaMigration | 一次性資料轉換的執行標記 |
 
 工單狀態：待開始 → 生產中 → 已完成（達標自動）／已結束（手動）。
 
@@ -120,21 +198,24 @@ erDiagram
      }
    }
    ```
-3. 資料表會在程式啟動時自動建立或升級；也可手動執行 `Database/001_MES_Schema.sql`。
+3. 資料表與預設資料會在程式啟動時自動建立或升級（可重複執行、舊資料不會遺失）；也可依序手動執行 `Database/001` 到 `004` 的 SQL 腳本。
 4. 用 Visual Studio 開啟 `HMI_Dashboard.sln` 並執行，或在專案資料夾執行 `dotnet run`。
 
 **快速體驗**
-1. 在「產線總覽」按「建立工單」，輸入工單號、產品與目標數量。
-2. 選取「待開始」的工單按「開始選取」，觀察機台轉為運轉中、產量與進度條增加。
-3. 切換到「單機 HMI」，把溫度上限調低（例如 70）並啟動模擬，產生警告與異常事件。
-4. 開啟「歷史查詢」，查看警報事件與生產紀錄，並匯出 CSV。
+1. 在「基本資料」確認產品與機台，需要時新增或停用。
+2. 在「產線總覽」按「建立工單」，選擇產品並輸入目標數量（例如 120）。
+3. 選取「待開始」的工單按「開始選取」，選擇要使用的機台（或交給系統自動指派），觀察機台運轉、產量與進度條增加，並依序產生 3 個批號（50、50、20）。
+4. 在機台卡片按「停機」選擇原因，過一會再「復機」。
+5. 開啟「歷史查詢」：在「批號追溯」輸入工單號查看不良原因分布；在「稼動分析」查看 OEE、停機明細與趨勢；並匯出 CSV。
+6. 切換到「單機 HMI」，把溫度上限調低（例如 70）並啟動模擬，產生警告與異常事件。
 
 ## 模擬參數
 可在 `ProductionSimulationService.cs` 頂部調整：
 
 | 常數 | 預設 | 說明 |
 |------|------|------|
-| NominalUnitsPerSecond | 4 | 運轉中機台每秒產出件數 |
+| NominalUnitsPerSecond | 4 | 運轉中機台每秒產出件數（也是 OEE 的基準產能） |
+| LotSize | 50 | 每個批號的件數 |
 | DefectProbability | 4% | 單件不良機率 |
 | SimulatedFaultProbabilityPerMachineSecond | 0.2% | 每台機台每秒隨機故障機率 |
 | AlarmRecoverySeconds | 10 | 異常後自動恢復秒數 |
@@ -142,7 +223,11 @@ erDiagram
 
 ## 設計重點
 - **批次寫入**：產量先累積在記憶體，每 5 秒批次寫入，並在工單結束與程式關閉時補寫，避免每秒寫入資料庫。
-- **狀態恢復**：工單狀態與機台指派存在資料庫，重啟後能接續生產，模擬工控設備斷電重啟。
+- **狀態恢復**：工單、批號、停機狀態都存在資料庫，重啟後能接續生產，模擬工控設備斷電重啟。
+- **以資料庫紀錄計算 OEE**：不依賴記憶體計數，歷史區間也能重算；區間先合併再計算，避免重複計時。
+- **可重複執行的資料庫升級**：資料表、欄位、預設資料與舊資料轉換皆為「只增不減」，舊資料庫啟動時自動升級，並以 SchemaMigration 標記避免重複轉換。
+- **主檔停用而非刪除**：保留歷史資料的完整與可追溯。
+- **歷史資料的名稱快照**：產量與事件紀錄保存當時的機台名稱，機台改名後舊紀錄不被改寫；代價是跨名稱的彙整需要以代碼對應。
 - **錯誤處理**：資料庫連線失敗時不會閃退，畫面顯示離線提示，例外詳情寫入 `error.log`。
 - **安全性**：所有 SQL 皆為參數化查詢，連線字串放在設定檔而非程式碼。
 - **關注點分離**：模擬邏輯、資料存取與畫面分開，便於測試與擴充。
@@ -151,12 +236,17 @@ erDiagram
 ```
 HMI-Dashboard/
 ├─ Database/
-│  └─ 001_MES_Schema.sql        資料表建立與升級腳本
+│  ├─ 001_MES_Schema.sql        工單與產出紀錄
+│  ├─ 002_MasterData.sql        基本資料主檔與舊資料轉換
+│  ├─ 003_LotTrace.sql          批號、不良明細與追溯欄位
+│  └─ 004_Downtime.sql          停機原因與停機紀錄
 ├─ HMI_Dashboard/
-│  ├─ MainWindow.xaml(.cs)      產線總覽與單機 HMI
-│  ├─ HistoryWindow.xaml(.cs)   歷史查詢
+│  ├─ MainWindow.xaml(.cs)      產線總覽、單機 HMI、基本資料
+│  ├─ HistoryWindow.xaml(.cs)   歷史查詢（警報、生產、批號追溯）
+│  ├─ HistoryWindow.Oee.cs      稼動分析
+│  ├─ MasterDataView.cs / DataEntryWindows.cs
 │  ├─ ProductionSimulationService.cs
-│  ├─ HmiRepository.cs
+│  ├─ HmiRepository.cs / .Lots.cs / .Downtime.cs / .Oee.cs
 │  ├─ DatabaseService.cs
 │  ├─ DialogService.cs
 │  ├─ Models.cs
@@ -167,13 +257,50 @@ HMI-Dashboard/
 
 ## 畫面截圖
 
-### 產線總覽：工單運轉中
-機台 A 運轉中並指派工單，KPI 卡片、工單進度條與良品／不良數即時更新。
+### 產線總覽
+KPI 卡片（今日產量、良率、OEE、異常次數）、四台機台的即時狀態與今日 OEE，以及工單列表（含指派機台、產量、完成進度、良品與不良）。
 
 <img src="docs/images/01-overview-running.png" alt="產線總覽" width="900" />
 
-### 建立工單
-<img src="docs/images/02-create-work-order.png" alt="建立工單" width="420" />
+### 多機台狀態與停機
+每台機台顯示狀態、溫度、壓力、目前工單與今日 OEE，並提供停機與復機操作；停機中的機台顯示停機原因。
+
+<img src="docs/images/14-machine-cards.png" alt="機台卡片" width="900" />
+
+運轉中的機台卡片：
+
+<img src="docs/images/15-machine-running.png" alt="運轉中的機台卡片" width="320" />
+
+### 建立工單與指派機台
+以主檔選擇產品建立工單；開始工單時可選擇要使用的機台（只列出可用的待機機台），或交給系統自動指派。
+
+<img src="docs/images/02-create-work-order.png" alt="建立工單" width="900" />
+
+<img src="docs/images/13-assign-machine.png" alt="指派機台" width="900" />
+
+### 手動停機
+選擇停機原因並填寫備註，停機期間機台暫停產出，並計入稼動分析。
+
+<img src="docs/images/12-downtime-dialog.png" alt="手動停機" width="520" />
+
+### 基本資料管理
+產品、機台、不良原因、停機原因四個主檔，支援搜尋、新增、編輯與停用。
+
+<img src="docs/images/10-master-data.png" alt="基本資料管理" width="900" />
+
+### 批號追溯
+依批號或工單查詢，查看批號摘要、不良原因分布、期間警報與產量紀錄。
+
+<img src="docs/images/08-lot-trace.png" alt="批號追溯" width="900" />
+
+追溯結果匯出 CSV，以 Excel 開啟：
+
+<img src="docs/images/09-lot-trace-csv.png" alt="批號追溯 CSV" width="700" />
+
+### 稼動分析
+各機台計畫生產時間、運轉時間、停機時間、可用率、效能率、良率與 OEE，搭配 OEE 日趨勢圖與停機明細。
+
+<img src="docs/images/11-oee-analysis.png" alt="稼動分析" width="900" />
 
 ### 單機 HMI 與異常通知
 溫度折線圖、狀態燈與事件記錄，警告與異常會在右上角跳出 Toast 通知。

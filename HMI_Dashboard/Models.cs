@@ -35,7 +35,11 @@ public sealed class WorkOrderRow : INotifyPropertyChanged
     public string? ProductCode { get; set; }
     public int TargetQuantity { get; set; }
     private string _status = ""; public string Status { get => _status; set { _status = value; Changed(); } }
-    private string? _machineId; public string? MachineId { get => _machineId; set { _machineId = value; Changed(); } }
+    private string? _machineId; public string? MachineId { get => _machineId; set { _machineId = value; _machineName = null; Changed(); Changed(nameof(MachineDisplayName)); } }
+    private string? _machineName;
+    public string? MachineName { get => _machineName; set { _machineName = value; Changed(); Changed(nameof(MachineDisplayName)); } }
+    public string MachineDisplayName => string.IsNullOrWhiteSpace(MachineId) ? "" :
+        string.IsNullOrWhiteSpace(MachineName) ? MachineId : MachineName;
     private int _completed; public int Completed { get => _completed; set { _completed = value; Changed(); Changed(nameof(Progress)); } }
     private int _goodQuantity; public int GoodQuantity { get => _goodQuantity; set { _goodQuantity = value; Changed(); } }
     private int _defectQuantity; public int DefectQuantity { get => _defectQuantity; set { _defectQuantity = value; Changed(); } }

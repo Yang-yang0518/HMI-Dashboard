@@ -114,7 +114,7 @@ public partial class MainWindow : Window
         try
         {
             var data = await Task.Run(() => (
-                Machines: _repository.LoadMasterData(MasterDataKind.Machine, activeOnly: true),
+                Machines: _repository.LoadMasterData(MasterDataKind.Machine),
                 Reasons: _repository.LoadMasterData(MasterDataKind.DefectReason, activeOnly: true),
                 Products: _repository.LoadMasterData(MasterDataKind.Product)));
             _simulation.ApplyMachines(data.Machines);
@@ -248,8 +248,9 @@ public partial class MainWindow : Window
                 DialogService.ShowWarning(this, "沒有閒置機台", "目前沒有待機中的機台，請稍後再試");
                 return;
             }
-            if (!DialogService.ShowConfirm(this, "開始工單", $"確定開始工單 {row.WorkOrderNo} 嗎？")) return;
-            if (!_simulation.TryStartWorkOrder(row.WorkOrderNo, out var message)) { DialogService.ShowWarning(this, "無法開始工單", message); return; }
+            var assignment = new MachineAssignmentWindow(this, Machines.ToList());
+            if (assignment.ShowDialog() != true) return;
+            if (!_simulation.TryStartWorkOrder(row.WorkOrderNo, assignment.MachineId, out var message)) { DialogService.ShowWarning(this, "無法開始工單", message); return; }
             ClearDatabaseIssue(); _timer.Start(); AddLog(message); RefreshKpis();
             WorkOrderGrid.SelectedItem = row;
             WorkOrderGrid.ScrollIntoView(row);

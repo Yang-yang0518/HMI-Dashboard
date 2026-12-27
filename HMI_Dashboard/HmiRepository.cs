@@ -38,11 +38,12 @@ public sealed partial class HmiRepository
 
     public IReadOnlyList<WorkOrderRow> LoadWorkOrders() => RunResult<IReadOnlyList<WorkOrderRow>>(() =>
     {
-        const string sql = @"SELECT w.WorkOrderNo,w.ProductCode,COALESCE(mp.ProductName,w.Product) AS Product,w.TargetQuantity,w.Status,w.MachineId,w.StartedAt,w.EndedAt,
+        const string sql = @"SELECT w.WorkOrderNo,w.ProductCode,COALESCE(mp.ProductName,w.Product) AS Product,w.TargetQuantity,w.Status,w.MachineId,w.StartedAt,w.EndedAt,m.MachineName,
             COALESCE(SUM(p.GoodQuantity),0) AS GoodQty,COALESCE(SUM(p.DefectQuantity),0) AS DefectQty
             FROM dbo.WorkOrder AS w LEFT JOIN dbo.ProductionRecord AS p ON p.WorkOrderNo=w.WorkOrderNo
             LEFT JOIN dbo.Product AS mp ON mp.ProductCode=w.ProductCode
-            GROUP BY w.WorkOrderNo,w.Product,w.ProductCode,mp.ProductName,w.TargetQuantity,w.Status,w.MachineId,w.StartedAt,w.EndedAt,w.CreatedAt
+            LEFT JOIN dbo.Machine AS m ON m.MachineId=w.MachineId
+            GROUP BY w.WorkOrderNo,w.Product,w.ProductCode,mp.ProductName,w.TargetQuantity,w.Status,w.MachineId,w.StartedAt,w.EndedAt,w.CreatedAt,m.MachineName
             ORDER BY w.CreatedAt DESC";
         using var connection = DatabaseService.OpenConnection();
         using var command = new SqlCommand(sql, connection);
@@ -60,6 +61,7 @@ public sealed partial class HmiRepository
                 TargetQuantity = reader.GetInt32(reader.GetOrdinal("TargetQuantity")),
                 Status = reader.GetString(reader.GetOrdinal("Status")),
                 MachineId = reader.IsDBNull(reader.GetOrdinal("MachineId")) ? null : reader.GetString(reader.GetOrdinal("MachineId")),
+                MachineName = reader.IsDBNull(reader.GetOrdinal("MachineName")) ? null : reader.GetString(reader.GetOrdinal("MachineName")),
                 StartedAt = reader.IsDBNull(reader.GetOrdinal("StartedAt")) ? null : reader.GetDateTime(reader.GetOrdinal("StartedAt")),
                 EndedAt = reader.IsDBNull(reader.GetOrdinal("EndedAt")) ? null : reader.GetDateTime(reader.GetOrdinal("EndedAt")),
                 GoodQuantity = good,
@@ -255,7 +257,10 @@ public sealed partial class HmiRepository
     {
         using var connection = DatabaseService.OpenConnection();
         var machines = new List<string>();
-        using (var command = new SqlCommand("SELECT DISTINCT MachineName FROM dbo.EventLog WHERE MachineName IS NOT NULL ORDER BY MachineName", connection))
+        using (var command = new SqlCommand(@"SELECT DISTINCT COALESCE(m.MachineName,e.MachineName) AS MachineName
+            FROM dbo.EventLog e LEFT JOIN dbo.Lot l ON l.LotNo=e.LotNo
+            LEFT JOIN dbo.Machine m ON m.MachineId=COALESCE(l.MachineId,e.MachineName)
+            WHERE COALESCE(m.MachineName,e.MachineName) IS NOT NULL ORDER BY MachineName", connection))
         using (var reader = command.ExecuteReader())
             while (reader.Read()) machines.Add(reader.GetString(0));
 
@@ -270,7 +275,9 @@ public sealed partial class HmiRepository
     {
         using var connection = DatabaseService.OpenConnection();
         var machines = new List<string>();
-        using (var command = new SqlCommand("SELECT DISTINCT MachineName FROM dbo.ProductionRecord ORDER BY MachineName", connection))
+        using (var command = new SqlCommand(@"SELECT DISTINCT COALESCE(m.MachineName,p.MachineName) AS MachineName
+            FROM dbo.ProductionRecord p LEFT JOIN dbo.Lot l ON l.LotNo=p.LotNo
+            LEFT JOIN dbo.Machine m ON m.MachineId=COALESCE(l.MachineId,p.MachineName) ORDER BY MachineName", connection))
         using (var reader = command.ExecuteReader())
             while (reader.Read()) machines.Add(reader.GetString(0));
 
@@ -283,12 +290,14 @@ public sealed partial class HmiRepository
 
     public DataTable QueryProductionHistory(DateTime start, DateTime endExclusive, string? machine, string? workOrder, string? lot = null) => RunResult<DataTable>(() =>
     {
-        const string sql = @"SELECT p.Id,p.WorkOrderNo,COALESCE(mp.ProductName,w.Product) AS Product,p.MachineName,p.GoodQuantity,p.DefectQuantity,p.RecordedAt,COALESCE(p.LotNo,N'—') AS LotNo
+        const string sql = @"SELECT p.Id,p.WorkOrderNo,COALESCE(mp.ProductName,w.Product) AS Product,COALESCE(m.MachineName,p.MachineName) AS MachineName,p.GoodQuantity,p.DefectQuantity,p.RecordedAt,COALESCE(p.LotNo,N'—') AS LotNo
             FROM dbo.ProductionRecord AS p
             INNER JOIN dbo.WorkOrder AS w ON w.WorkOrderNo=p.WorkOrderNo
             LEFT JOIN dbo.Product AS mp ON mp.ProductCode=w.ProductCode
+            LEFT JOIN dbo.Lot l ON l.LotNo=p.LotNo
+            LEFT JOIN dbo.Machine m ON m.MachineId=COALESCE(l.MachineId,p.MachineName)
             WHERE p.RecordedAt>=@start AND p.RecordedAt<@end
-              AND (@machine IS NULL OR p.MachineName=@machine)
+              AND (@machine IS NULL OR COALESCE(m.MachineName,p.MachineName)=@machine)
               AND (@workOrder IS NULL OR p.WorkOrderNo=@workOrder)
               AND (@lot IS NULL OR CHARINDEX(@lot,p.LotNo)>0)
             ORDER BY p.RecordedAt DESC,p.Id DESC";
@@ -307,12 +316,14 @@ public sealed partial class HmiRepository
 
     public DataTable QueryHistory(DateTime start, DateTime endExclusive, string? machine, string? workOrder) => RunResult<DataTable>(() =>
     {
-        const string sql = @"SELECT Id,EventType,Value,OccurredAt,MachineName,WorkOrderNo,COALESCE(LotNo,N'—') AS LotNo
-            FROM dbo.EventLog
-            WHERE OccurredAt>=@start AND OccurredAt<@end
-              AND (@machine IS NULL OR MachineName=@machine)
-              AND (@workOrder IS NULL OR WorkOrderNo=@workOrder)
-            ORDER BY OccurredAt DESC";
+        const string sql = @"SELECT e.Id,e.EventType,e.Value,e.OccurredAt,COALESCE(m.MachineName,e.MachineName) AS MachineName,
+            e.WorkOrderNo,COALESCE(e.LotNo,N'—') AS LotNo
+            FROM dbo.EventLog e LEFT JOIN dbo.Lot l ON l.LotNo=e.LotNo
+            LEFT JOIN dbo.Machine m ON m.MachineId=COALESCE(l.MachineId,e.MachineName)
+            WHERE e.OccurredAt>=@start AND e.OccurredAt<@end
+              AND (@machine IS NULL OR COALESCE(m.MachineName,e.MachineName)=@machine)
+              AND (@workOrder IS NULL OR e.WorkOrderNo=@workOrder)
+            ORDER BY e.OccurredAt DESC";
         using var connection = DatabaseService.OpenConnection();
         using var command = new SqlCommand(sql, connection);
         command.Parameters.Add("@start", SqlDbType.DateTime2).Value = start;

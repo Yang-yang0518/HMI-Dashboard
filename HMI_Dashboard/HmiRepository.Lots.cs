@@ -43,14 +43,19 @@ public sealed partial class HmiRepository
             CAST(SUM(d.Quantity) AS float)/NULLIF(SUM(SUM(d.Quantity)) OVER(),0) AS Share
             FROM dbo.DefectRecord d JOIN dbo.DefectReason r ON r.ReasonCode=d.ReasonCode
             WHERE d.LotNo=@lot GROUP BY d.ReasonCode,r.ReasonName ORDER BY Quantity DESC");
-        var events = Query(@"SELECT e.Id,e.EventType,e.Value,e.OccurredAt,e.MachineName FROM dbo.EventLog e
+        var events = Query(@"SELECT e.Id,e.EventType,e.Value,e.OccurredAt,COALESCE(m.MachineName,e.MachineName) AS MachineName
+            FROM dbo.EventLog e LEFT JOIN dbo.Lot el ON el.LotNo=e.LotNo
+            LEFT JOIN dbo.Machine m ON m.MachineId=COALESCE(el.MachineId,e.MachineName)
             WHERE e.LotNo=@lot OR (e.LotNo IS NULL AND EXISTS (
                 SELECT 1 FROM dbo.Lot l WHERE l.LotNo=@lot AND LEFT(l.LotNo,11)=N'LOT-LEGACY-'
                 AND e.WorkOrderNo=l.WorkOrderNo AND e.OccurredAt>=l.StartedAt
                 AND (l.EndedAt IS NULL OR e.OccurredAt<=l.EndedAt)))
             ORDER BY e.OccurredAt DESC");
-        var production = Query(@"SELECT Id,WorkOrderNo,MachineName,GoodQuantity,DefectQuantity,RecordedAt
-            FROM dbo.ProductionRecord WHERE LotNo=@lot ORDER BY RecordedAt DESC,Id DESC");
+        var production = Query(@"SELECT p.Id,p.WorkOrderNo,COALESCE(m.MachineName,p.MachineName) AS MachineName,
+            p.GoodQuantity,p.DefectQuantity,p.RecordedAt FROM dbo.ProductionRecord p
+            LEFT JOIN dbo.Lot l ON l.LotNo=p.LotNo
+            LEFT JOIN dbo.Machine m ON m.MachineId=COALESCE(l.MachineId,p.MachineName)
+            WHERE p.LotNo=@lot ORDER BY p.RecordedAt DESC,p.Id DESC");
         return new LotTraceDetails(reasons, events, production);
     });
 
