@@ -1,6 +1,6 @@
 # 產線設備監控系統（MES / HMI Dashboard）
 
-以 C# WPF 開發的產線監控模擬系統。從單機 HMI 人機介面出發，逐步擴充為 MES（製造執行系統）簡化版，涵蓋「基本資料、工單派工、多機台監控、批號追溯、停機管理、OEE 稼動分析、歷史查詢與報表」，模擬製造現場從派工、生產、異常警報、品質追溯到績效分析的核心流程。
+以 C# WPF 開發的產線監控模擬系統。從單機 HMI 人機介面出發，逐步擴充為 MES（製造執行系統）簡化版，涵蓋「基本資料、製程路線與進出站、工單派工、多機台監控、在製品（WIP）、批號追溯、停機管理、OEE 稼動分析、歷史查詢與報表」，模擬製造現場從派工、過站生產、異常警報、品質追溯到績效分析的核心流程。
 
 > 所有機台資料皆為程式模擬，未連接實體設備。
 
@@ -13,9 +13,10 @@
 ## 功能說明
 
 ### 基本資料管理
-- 四個主檔：**產品、機台、不良原因、停機原因**，皆可新增、編輯、停用／啟用（不提供實體刪除，保留歷史資料完整）
+- 六個主檔：**產品、機台、站點、製程路線、不良原因、停機原因**，主檔皆可新增、編輯、停用／啟用（不提供實體刪除，保留歷史資料完整）
 - 即時搜尋（代碼或名稱）、可切換是否顯示已停用資料
 - 驗證：代碼必填、不可重複、建立後不可修改；生產中的機台不可停用
+- 機台可指定所屬站點；**製程路線**以產品為單位，設定依序經過的站點（例如 加工 → 檢驗 → 包裝），有生產中工單的產品不可修改路線
 - 機台由主檔載入，新增或停用後產線總覽即時反映，不需重啟程式
 
 ### 產線總覽（MES）
@@ -27,10 +28,25 @@
 - **斷電重啟恢復**：重新啟動程式時，自動恢復「生產中」的工單、機台指派、批號、停機狀態與已累積的產量
 - **應用內 Toast 通知**＋ **Windows 系統警報通知**：警告與異常事件即時提示
 
+### 製程路線與進出站（Track-In / Track-Out）
+- **以批號為單位過站**：每個批號依產品的製程路線，依序經過各站點；每次過站都會建立進站（Track-In）與出站（Track-Out）紀錄
+- 預設資料：站點為 加工、檢驗、包裝；機台 M01、M02 屬於加工站、M03 屬於檢驗站、M04 屬於包裝站；產品 P001、P002 設有「加工 → 檢驗 → 包裝」路線
+- **先進先出派工**：各站點的機台依批號到站順序（FIFO）領取待進站批號；一台機台同時只處理一個批號，停機、異常中的機台不會進站
+- **數量守恆**：下一站的投入數量等於上一站的良品數量，不良品不會往下流；各站的不良依原因記錄，並標註發生站點
+- **相容舊流程**：沒有設定路線的產品維持原本的單站生產（開始工單時指派機台）
+- **中斷與恢復**：程式關閉或工單被手動結束時，加工中的進站紀錄會標記為「中斷」，批號回到待進站；重啟後自動接續
+
+### 在製品（WIP）看板與 Hold／Release
+- **站點看板**：每個站點顯示機台運轉數／總數、待進站批數、加工中批數與在製品件數
+- **在製品清單**：列出批號、工單、目前站點、站點狀態（待進站／加工中／已完成）、數量與 Hold 狀態，可依站點篩選
+- **Hold／Release**：品管可將批號「Hold」並填寫原因，被 Hold 的批號不會進入下一站；Release 後恢復派工
+- 批號追溯新增「**進出站履歷**」：每個批號在各站點的機台、進出站時間、加工時間、投入、良品與不良，可匯出 CSV
+- 機台卡片顯示所屬站點與目前加工的批號，工單列表顯示目前站點
+
 ### 批號與品質追溯
 - 工單開始時自動建立批號（格式 `LOT-yyMMdd-001`），每批預設 50 件，滿批自動結案並開下一批，最後一批可小於 50
 - 不良品依原因代碼記錄（外觀瑕疵、尺寸不良、功能異常等），同批號同原因自動合併
-- **批號追溯查詢**：輸入批號或工單號，查看批號清單、摘要、不良原因分布、期間警報與警告、產量紀錄
+- **批號追溯查詢**：輸入批號或工單號，查看批號清單、摘要、不良原因分布、期間警報與警告、產量紀錄與進出站履歷
 - 工單列表可一鍵「查看批號」，直接跳到該工單的追溯結果
 - 追溯結果可匯出 CSV
 
@@ -69,7 +85,7 @@ OEE    = 可用率 × 效能率 × 良率
 ## 系統架構
 ```mermaid
 flowchart LR
-    UI[MainWindow / HistoryWindow<br/>WPF 介面] --> SIM[ProductionSimulationService<br/>機台、批號、停機模擬]
+    UI[MainWindow / HistoryWindow / WipWindow<br/>WPF 介面] --> SIM[ProductionSimulationService<br/>機台、批號、停機模擬]
     UI --> REPO[HmiRepository<br/>資料存取]
     SIM --> REPO
     REPO --> DB[(SQL Server<br/>HMI)]
@@ -83,8 +99,10 @@ flowchart LR
 | MainWindow | 產線總覽、單機 HMI、基本資料、工單與停機操作、KPI 與通知 |
 | HistoryWindow | 警報事件、生產紀錄、批號追溯、稼動分析與 CSV 匯出 |
 | MasterDataView / DataEntryWindows | 基本資料的列表、搜尋、新增與編輯視窗 |
-| ProductionSimulationService | 機台狀態、讀數、產出、異常與恢復、批號與不良原因、停機、工單完成判斷 |
-| HmiRepository（partial：Lots、Downtime、Oee） | 所有資料庫讀寫（參數化 SQL）、批號、停機與 OEE 查詢 |
+| RouteEditorView | 製程路線編輯（依序設定產品經過的站點） |
+| WipView / WipWindow | 在製品看板、站點篩選、Hold／Release |
+| ProductionSimulationService | 機台狀態、讀數、產出、異常與恢復、批號與不良原因、停機、進出站派工、工單完成判斷 |
+| HmiRepository（partial：Lots、Downtime、Oee、Routing） | 所有資料庫讀寫（參數化 SQL）、批號、停機、OEE 與進出站、WIP 查詢 |
 | DatabaseService | 讀取連線設定、啟動時自動建立或升級資料表（可重複執行） |
 | DialogService | 統一的提示、確認與輸入對話框 |
 
@@ -98,6 +116,12 @@ erDiagram
     Lot ||--o{ DefectRecord : "不良明細"
     Lot ||--o{ EventLog : "批號事件"
     DefectReason ||--o{ DefectRecord : "原因"
+    Station ||--o{ Machine : "所屬機台"
+    Product ||--o{ RouteStep : "製程路線"
+    Station ||--o{ RouteStep : "站點"
+    Lot ||--o{ TrackRecord : "進出站"
+    Machine ||--o{ TrackRecord : "加工機台"
+    Station ||--o{ TrackRecord : "站點"
     Machine ||--o{ DowntimeRecord : "停機"
     DowntimeReason ||--o{ DowntimeRecord : "原因"
     WorkOrder ||--o{ DowntimeRecord : "發生於"
@@ -110,7 +134,33 @@ erDiagram
         nvarchar MachineId PK
         nvarchar MachineName
         nvarchar LineName
+        nvarchar StationCode FK
         bit IsActive
+    }
+    Station {
+        nvarchar StationCode PK
+        nvarchar StationName
+        int SortOrder
+        bit IsActive
+    }
+    RouteStep {
+        nvarchar ProductCode PK
+        int Seq PK
+        nvarchar StationCode FK
+    }
+    TrackRecord {
+        bigint Id PK
+        nvarchar LotNo FK
+        nvarchar WorkOrderNo FK
+        int Seq
+        nvarchar StationCode FK
+        nvarchar MachineId FK
+        datetime2 TrackInAt
+        datetime2 TrackOutAt
+        int InQty
+        int GoodQty
+        int DefectQty
+        bit Interrupted
     }
     WorkOrder {
         nvarchar WorkOrderNo PK
@@ -128,6 +178,11 @@ erDiagram
         int GoodQuantity
         int DefectQuantity
         nvarchar Status
+        int CurrentSeq
+        nvarchar CurrentStationCode FK
+        nvarchar StationState
+        bit IsHold
+        nvarchar HoldReason
     }
     ProductionRecord {
         bigint Id PK
@@ -183,11 +238,13 @@ erDiagram
 
 | 資料表 | 用途 |
 |--------|------|
-| Product / Machine / DefectReason / DowntimeReason | 基本資料主檔（支援停用，不實體刪除） |
+| Product / Machine / Station / DefectReason / DowntimeReason | 基本資料主檔（支援停用，不實體刪除） |
+| RouteStep | 製程路線（產品、順序、站點） |
+| TrackRecord | 進出站履歷（批號、站點、機台、進出站時間、投入、良品、不良、是否中斷） |
 | WorkOrder | 工單（產品、目標數量、狀態、指派機台、起迄時間） |
-| Lot | 批號（工單分批、批次數量、良品、不良、狀態） |
-| ProductionRecord | 產出紀錄（工單、批號、機台、良品、不良、時間） |
-| DefectRecord | 不良明細（批號、不良原因、數量） |
+| Lot | 批號（工單分批、批次數量、良品、不良、狀態、目前站點、站點狀態、Hold） |
+| ProductionRecord | 產出紀錄（工單、批號、機台、站點、良品、不良、時間） |
+| DefectRecord | 不良明細（批號、站點、不良原因、數量） |
 | DowntimeRecord | 停機紀錄（機台、原因、起迄時間、持續秒數、來源：系統自動／手動） |
 | EventLog | 異常與警告事件（類型、溫度、機台、工單、批號、時間） |
 | Recipe | 機台配方設定（溫度上限、壓力上限） |
@@ -195,6 +252,7 @@ erDiagram
 | SchemaMigration | 一次性資料轉換的執行標記 |
 
 工單狀態：待開始 → 生產中 → 已完成（達標自動）／已結束（手動）。
+批號站點狀態：待進站 → 加工中 → （下一站）待進站 … → 已完成；任何時點可被 Hold。
 
 ## 如何執行
 **環境需求**：Windows、.NET 8 SDK、SQL Server（Express 即可）、Visual Studio 2022。
@@ -208,16 +266,17 @@ erDiagram
      }
    }
    ```
-3. 資料表與預設資料會在程式啟動時自動建立或升級（可重複執行、舊資料不會遺失）；也可依序手動執行 `Database/001` 到 `005` 的 SQL 腳本。`001` 建立工單與產出等資料表，`002` 升級主檔，`003` 加入批號追溯，`004` 加入停機紀錄，`005` 建立程式工作階段表。
+3. 資料表與預設資料會在程式啟動時自動建立或升級（可重複執行、舊資料不會遺失）；也可依序手動執行 `Database/001` 到 `006` 的 SQL 腳本（兩個 `005` 先執行 `005_AppSession.sql`）。`001` 建立工單與產出等資料表，`002` 升級主檔，`003` 加入批號追溯，`004` 加入停機紀錄，`005_AppSession` 建立程式工作階段表，`005_Routing` 加入站點、製程路線與進出站，`006` 加入進站中斷標記。
 4. 用 Visual Studio 開啟 `HMI_Dashboard.sln` 並執行，或在專案資料夾執行 `dotnet run`。
 
 **快速體驗**
-1. 在「基本資料」確認產品與機台，需要時新增或停用。
+1. 在「基本資料」確認產品、機台、站點與製程路線（P001、P002 已設定 加工 → 檢驗 → 包裝），需要時新增或停用。
 2. 在「產線總覽」按「建立工單」，選擇產品並輸入目標數量（例如 120）。
-3. 選取「待開始」的工單按「開始選取」，選擇要使用的機台（或交給系統自動指派），觀察機台運轉、產量與進度條增加，並依序產生 3 個批號（50、50、20）。
-4. 在機台卡片按「停機」選擇原因，過一會再「復機」。
-5. 開啟「歷史查詢」：在「批號追溯」輸入工單號查看不良原因分布；在「稼動分析」查看 OEE、停機明細與趨勢；並匯出 CSV。
-6. 切換到「單機 HMI」，把溫度上限調低（例如 70）並啟動模擬，產生警告與異常事件。
+3. 選取「待開始」的工單按「開始選取」。**有路線的產品（P001、P002）**會依路線自動派工，批號依序過站；**沒有路線的產品**則選擇要使用的機台（或交給系統自動指派）。觀察機台運轉、產量與進度條增加，並依序產生 3 個批號（50、50、20）。
+4. 按標題列的「在製品／站點」開啟 WIP 看板，觀察批號在各站點的待進站與加工中數量；選取批號按「Hold」並輸入原因，確認該批號停止流向下一站，再按「Release」恢復。
+5. 在機台卡片按「停機」選擇原因，過一會再「復機」。
+6. 開啟「歷史查詢」：在「批號追溯」輸入工單號查看不良原因分布與「進出站履歷」；在「稼動分析」查看 OEE、停機明細與趨勢；並匯出 CSV。
+7. 切換到「單機 HMI」，把溫度上限調低（例如 70）並啟動模擬，產生警告與異常事件。
 
 ## 模擬參數
 可在 `ProductionSimulationService.cs` 頂部調整：
@@ -236,6 +295,7 @@ erDiagram
 - **狀態恢復**：工單、批號、停機狀態都存在資料庫，重啟後能接續生產，模擬工控設備斷電重啟。
 - **以資料庫紀錄計算 OEE**：不依賴記憶體計數，歷史區間也能重算；區間先合併再計算，避免重複計時。
 - **可重複執行的資料庫升級**：資料表、欄位、預設資料與舊資料轉換皆為「只增不減」，舊資料庫啟動時自動升級，並以 SchemaMigration 標記避免重複轉換。
+- **以批號為單位的過站模型**：進站時以交易鎖定批號與機台，並以唯一索引確保「一個批號、一台機台同時只有一筆未出站紀錄」，避免重複進站；站間依 FIFO 派工、數量守恆。
 - **主檔停用而非刪除**：保留歷史資料的完整與可追溯。
 - **歷史資料的名稱快照**：產量與事件紀錄保存當時的機台名稱，機台改名後舊紀錄不被改寫；代價是跨名稱的彙整需要以代碼對應。
 - **錯誤處理**：資料庫連線失敗時不會閃退，畫面顯示離線提示，例外詳情寫入 `error.log`。
@@ -250,14 +310,18 @@ HMI-Dashboard/
 │  ├─ 002_MasterData.sql        基本資料主檔與舊資料轉換
 │  ├─ 003_LotTrace.sql          批號、不良明細與追溯欄位
 │  ├─ 004_Downtime.sql          停機原因與停機紀錄
-│  └─ 005_AppSession.sql        程式工作階段
+│  ├─ 005_AppSession.sql        程式工作階段
+│  ├─ 005_Routing.sql           站點、製程路線、進出站與 Hold
+│  └─ 006_RoutingDispatch.sql   進站中斷標記
 ├─ HMI_Dashboard/
 │  ├─ MainWindow.xaml(.cs)      產線總覽、單機 HMI、基本資料
 │  ├─ HistoryWindow.xaml(.cs)   歷史查詢（警報、生產、批號追溯）
 │  ├─ HistoryWindow.Oee.cs      稼動分析
 │  ├─ MasterDataView.cs / DataEntryWindows.cs
+│  ├─ RouteEditorView.cs        製程路線編輯
+│  ├─ WipView.cs / WipWindow.cs 在製品看板與 Hold／Release
 │  ├─ ProductionSimulationService.cs
-│  ├─ HmiRepository.cs / .Lots.cs / .Downtime.cs / .Oee.cs
+│  ├─ HmiRepository.cs / .Lots.cs / .Downtime.cs / .Oee.cs / .Routing.cs
 │  ├─ DatabaseService.cs
 │  ├─ DialogService.cs
 │  ├─ Models.cs
@@ -295,9 +359,19 @@ KPI 卡片（今日產量、良率、OEE、異常次數）、四台機台的即�
 <img src="docs/images/12-downtime-dialog.png" alt="手動停機" width="520" />
 
 ### 基本資料管理
-產品、機台、不良原因、停機原因四個主檔，支援搜尋、新增、編輯與停用。
+產品、機台、站點、製程路線、不良原因、停機原因主檔，支援搜尋、新增、編輯與停用。
 
 <img src="docs/images/10-master-data.png" alt="基本資料管理" width="900" />
+
+### 在製品（WIP）看板
+各站點顯示機台運轉數、待進站與加工中批數、在製品件數，下方列出每個批號的目前站點與狀態，可依站點篩選。
+
+<img src="docs/images/17-wip-board.png" alt="在製品看板" width="900" />
+
+### Hold／Release
+品管可對批號填寫原因並 Hold，被 Hold 的批號不會進入下一站，Release 後恢復流動。
+
+<img src="docs/images/18-wip-hold.png" alt="批號 Hold" width="900" />
 
 ### 批號追溯
 依批號或工單查詢，查看批號摘要、不良原因分布、期間警報與產量紀錄。
@@ -307,6 +381,10 @@ KPI 卡片（今日產量、良率、OEE、異常次數）、四台機台的即�
 追溯結果匯出 CSV，以 Excel 開啟：
 
 <img src="docs/images/09-lot-trace-csv.png" alt="批號追溯 CSV" width="700" />
+
+進出站履歷（CSV）：每批號在各站點的機台、進出站時間、加工時間與投入／良品／不良，數量逐站守恆：
+
+<img src="docs/images/19-track-history-csv.png" alt="進出站履歷 CSV" width="800" />
 
 ### 稼動分析
 各機台計畫生產時間、運轉時間、停機時間、可用率、效能率、良率與 OEE，搭配 OEE 日趨勢圖與停機明細。
