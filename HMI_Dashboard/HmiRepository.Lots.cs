@@ -7,9 +7,10 @@ public sealed record LotInfo(string LotNo, string WorkOrderNo, string? MachineId
     int PlannedQuantity, int GoodQuantity, int DefectQuantity)
 {
     public int Completed => GoodQuantity + DefectQuantity;
+    public RouteCursor? Route { get; init; }
 }
 
-public sealed record LotTraceDetails(DataTable Reasons, DataTable Events, DataTable Production);
+public sealed record LotTraceDetails(DataTable Reasons, DataTable Events, DataTable Production, DataTable Tracks);
 
 public sealed partial class HmiRepository
 {
@@ -18,7 +19,7 @@ public sealed partial class HmiRepository
         const string sql = @"SELECT l.LotNo,l.WorkOrderNo,COALESCE(p.ProductName,w.Product) AS Product,
             COALESCE(m.MachineName,l.MachineId,N'—') AS MachineName,l.StartedAt,l.EndedAt,
             l.GoodQuantity,l.DefectQuantity,CASE WHEN l.GoodQuantity+l.DefectQuantity=0 THEN NULL
-                ELSE CAST(l.GoodQuantity AS float)/(l.GoodQuantity+l.DefectQuantity) END AS Yield,l.Status
+                ELSE CAST(l.GoodQuantity AS float)/(l.GoodQuantity+l.DefectQuantity) END AS Yield,l.Status,l.CurrentSeq
             FROM dbo.Lot l JOIN dbo.WorkOrder w ON w.WorkOrderNo=l.WorkOrderNo
             LEFT JOIN dbo.Product p ON p.ProductCode=w.ProductCode
             LEFT JOIN dbo.Machine m ON m.MachineId=l.MachineId
@@ -45,7 +46,7 @@ public sealed partial class HmiRepository
             WHERE d.LotNo=@lot GROUP BY d.ReasonCode,r.ReasonName ORDER BY Quantity DESC");
         var events = Query(@"SELECT e.Id,e.EventType,e.Value,e.OccurredAt,COALESCE(m.MachineName,e.MachineName) AS MachineName
             FROM dbo.EventLog e LEFT JOIN dbo.Lot el ON el.LotNo=e.LotNo
-            LEFT JOIN dbo.Machine m ON m.MachineId=COALESCE(el.MachineId,e.MachineName)
+            LEFT JOIN dbo.Machine m ON m.MachineName=e.MachineName OR m.MachineId=e.MachineName
             WHERE e.LotNo=@lot OR (e.LotNo IS NULL AND EXISTS (
                 SELECT 1 FROM dbo.Lot l WHERE l.LotNo=@lot AND LEFT(l.LotNo,11)=N'LOT-LEGACY-'
                 AND e.WorkOrderNo=l.WorkOrderNo AND e.OccurredAt>=l.StartedAt
@@ -54,9 +55,18 @@ public sealed partial class HmiRepository
         var production = Query(@"SELECT p.Id,p.WorkOrderNo,COALESCE(m.MachineName,p.MachineName) AS MachineName,
             p.GoodQuantity,p.DefectQuantity,p.RecordedAt FROM dbo.ProductionRecord p
             LEFT JOIN dbo.Lot l ON l.LotNo=p.LotNo
-            LEFT JOIN dbo.Machine m ON m.MachineId=COALESCE(l.MachineId,p.MachineName)
+            LEFT JOIN dbo.Machine m ON m.MachineName=p.MachineName OR m.MachineId=p.MachineName
             WHERE p.LotNo=@lot ORDER BY p.RecordedAt DESC,p.Id DESC");
-        return new LotTraceDetails(reasons, events, production);
+        var tracks = Query(@"SELECT t.Seq,s.StationName,m.MachineName,t.TrackInAt,t.TrackOutAt,t.InQty,t.GoodQty,t.DefectQty
+            FROM dbo.TrackRecord t JOIN dbo.Station s ON s.StationCode=t.StationCode
+            JOIN dbo.Machine m ON m.MachineId=t.MachineId WHERE t.LotNo=@lot ORDER BY t.Seq,t.Id");
+        tracks.Columns.Add("Duration", typeof(string));
+        foreach (DataRow row in tracks.Rows)
+        {
+            var elapsed = (row.IsNull("TrackOutAt") ? DateTime.Now : (DateTime)row["TrackOutAt"]) - (DateTime)row["TrackInAt"];
+            row["Duration"] = OeeTime.Format(elapsed.TotalSeconds);
+        }
+        return new LotTraceDetails(reasons, events, production, tracks);
     });
 
     private static DataTable ReadTable(SqlCommand command)
@@ -84,7 +94,7 @@ public sealed partial class HmiRepository
     }
 
     private static LotInfo InsertLot(SqlConnection connection, SqlTransaction transaction,
-        string order, string machine, int planned)
+        string order, string? machine, int planned)
     {
         var now = DateTime.Now;
         var prefix = $"LOT-{now:yyMMdd}-";
@@ -98,7 +108,7 @@ public sealed partial class HmiRepository
             VALUES(@lot,@order,@machine,@planned,@status,@now)", connection, transaction);
         insert.Parameters.Add("@lot", SqlDbType.NVarChar, 30).Value = lotNo;
         insert.Parameters.Add("@order", SqlDbType.NVarChar, 30).Value = order;
-        insert.Parameters.Add("@machine", SqlDbType.NVarChar, 20).Value = machine;
+        insert.Parameters.Add("@machine", SqlDbType.NVarChar, 20).Value = (object?)machine ?? DBNull.Value;
         insert.Parameters.Add("@planned", SqlDbType.Int).Value = planned;
         insert.Parameters.Add("@status", SqlDbType.NVarChar, 20).Value = "進行中";
         insert.Parameters.Add("@now", SqlDbType.DateTime2).Value = now;

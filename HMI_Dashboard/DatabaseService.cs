@@ -57,6 +57,8 @@ IF OBJECT_ID('dbo.ProductionRecord','U') IS NULL CREATE TABLE dbo.ProductionReco
             ApplyMigration(connection, "003_LotTrace.sql");
             ApplyMigration(connection, "004_Downtime.sql");
             ApplyMigration(connection, "005_AppSession.sql");
+            ApplyMigration(connection, "005_Routing.sql");
+            ApplyMigration(connection, "006_RoutingDispatch.sql");
         }
         catch (Exception ex) { throw DatabaseErrors.Wrap(ex); }
     }

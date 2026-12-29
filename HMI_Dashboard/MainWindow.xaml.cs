@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     private Task? _sessionHeartbeat;
     private DateTime _nextSessionHeartbeat;
     private bool _closing;
+    private bool _startingRoutedOrder;
     private double _todayOee;
     private DateTime _nextOeeRefresh = DateTime.MinValue;
     private bool _oeeLoading;
@@ -98,11 +99,14 @@ public partial class MainWindow : Window
             {
                 DatabaseService.EnsureSchema();
                 _repository.RepairIncompleteCompletedWorkOrders();
+                var routes = _repository.RecoverRoutes();
                 return (
                     Machines: _repository.LoadMasterData(MasterDataKind.Machine, activeOnly: true),
                     Reasons: _repository.LoadMasterData(MasterDataKind.DefectReason, activeOnly: true),
                     Downtimes: _repository.LoadOpenDowntimes(),
                     Orders: _repository.LoadWorkOrders(),
+                    Routing: _repository.LoadRoutingConfig(),
+                    Routes: routes,
                     Recipe: _repository.LoadLatestTemperatureLimit(),
                     Stats: _repository.LoadDailyStats(DateTime.Today));
             });
@@ -112,7 +116,8 @@ public partial class MainWindow : Window
             if (_closing) return;
             _sessionId = sessionId;
             _nextSessionHeartbeat = DateTime.Now.AddSeconds(5);
-            _simulation.LoadState(data.Machines, data.Orders, data.Downtimes);
+            _simulation.ApplyRouting(data.Routing);
+            _simulation.LoadState(data.Machines, data.Orders, data.Downtimes, data.Routes);
             _databaseReady = true;
             _simulation.ApplyDefectReasons(data.Reasons);
             if (data.Recipe.HasValue)
@@ -126,6 +131,7 @@ public partial class MainWindow : Window
             await RefreshOeeAsync();
             CreateWorkOrderButton.IsEnabled = true;
             MasterDataTab.IsEnabled = true;
+            WipTab.IsEnabled = true;
             ClearDatabaseIssue();
         }
         catch (Exception ex) { ReportDatabaseIssue("啟動資料庫服務", ex); }
@@ -138,7 +144,9 @@ public partial class MainWindow : Window
             var data = await Task.Run(() => (
                 Machines: _repository.LoadMasterData(MasterDataKind.Machine),
                 Reasons: _repository.LoadMasterData(MasterDataKind.DefectReason, activeOnly: true),
-                Products: _repository.LoadMasterData(MasterDataKind.Product)));
+                Products: _repository.LoadMasterData(MasterDataKind.Product),
+                Routing: _repository.LoadRoutingConfig()));
+            _simulation.ApplyRouting(data.Routing);
             _simulation.ApplyMachines(data.Machines);
             _simulation.ApplyDefectReasons(data.Reasons);
             var products = data.Products.ToDictionary(product => product.Code, StringComparer.OrdinalIgnoreCase);
@@ -279,7 +287,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { ShowButtonException("建立工單", ex); }
     }
-    private void StartWorkOrder_Click(object sender, RoutedEventArgs e)
+    private async void StartWorkOrder_Click(object sender, RoutedEventArgs e)
     {
         Debug.WriteLine("[UI] StartWorkOrder_Click invoked");
         try
@@ -288,12 +296,25 @@ public partial class MainWindow : Window
             if (row.Status == "已結束" || row.Status == "已完成") { DialogService.ShowWarning(this, "無法開始工單", "此工單已結束，無法再次開始"); return; }
             if (row.Status == "生產中") { DialogService.ShowWarning(this, "無法開始工單", "此工單已在生產中"); return; }
             if (row.Status != "待開始") { DialogService.ShowWarning(this, "無法開始工單", "只有待開始的工單可以開始"); return; }
-            if (!Machines.Any(machine => machine.Status == "待機" && machine.CurrentWorkOrderNo == "—"))
+            if (_simulation.IsRouted(row))
+            {
+                if (_startingRoutedOrder) return;
+                _startingRoutedOrder = true;
+                string routeMessage;
+                try { routeMessage = await _simulation.StartRoutedOrderAsync(row); }
+                finally { _startingRoutedOrder = false; }
+                ClearDatabaseIssue(); _timer.Start(); AddLog(routeMessage); RefreshKpis();
+                WorkOrderGrid.SelectedItem = row; WorkOrderGrid.ScrollIntoView(row);
+                UpdateWorkOrderActionButtons();
+                AddToast(AppToastSeverity.Info, "工單已開始", $"工單 {row.WorkOrderNo} 已加入站點佇列。");
+                return;
+            }
+            if (!Machines.Any(machine => _simulation.CanStartOn(row, machine)))
             {
                 DialogService.ShowWarning(this, "沒有閒置機台", "目前沒有待機中的機台，請稍後再試");
                 return;
             }
-            var assignment = new MachineAssignmentWindow(this, Machines.ToList());
+            var assignment = new MachineAssignmentWindow(this, Machines.ToList(), machine => _simulation.CanStartOn(row, machine));
             if (assignment.ShowDialog() != true) return;
             if (!_simulation.TryStartWorkOrder(row.WorkOrderNo, assignment.MachineId, out var message)) { DialogService.ShowWarning(this, "無法開始工單", message); return; }
             ClearDatabaseIssue(); _timer.Start(); AddLog(message); RefreshKpis();
@@ -420,6 +441,7 @@ public partial class MainWindow : Window
         catch (Exception ex) { ReportDatabaseIssue("儲存警報事件", ex); return false; }
     }
     private void BtnHistory_Click(object sender, RoutedEventArgs e) => new HistoryWindow().Show();
+    private void BtnWip_Click(object sender, RoutedEventArgs e) => new WipWindow { Owner = this }.Show();
     private void AddLog(string message) { if (LogList != null) LogList.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] {message}"); }
     private void ReportDatabaseIssue(string operation, Exception exception, bool showToast = true)
     {

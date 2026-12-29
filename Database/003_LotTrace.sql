@@ -21,7 +21,7 @@ IF OBJECT_ID('dbo.DefectRecord','U') IS NULL
         ReasonCode nvarchar(20) NOT NULL REFERENCES dbo.DefectReason(ReasonCode),
         Quantity int NOT NULL,
         RecordedAt datetime2 NOT NULL DEFAULT SYSDATETIME());
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.DefectRecord') AND name=N'UX_DefectRecord_LotReason')
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.DefectRecord') AND name IN (N'UX_DefectRecord_LotReason',N'UX_DefectRecord_LotReasonStation'))
     CREATE UNIQUE INDEX UX_DefectRecord_LotReason ON dbo.DefectRecord(LotNo,ReasonCode);
 IF COL_LENGTH('dbo.ProductionRecord','LotNo') IS NULL
     ALTER TABLE dbo.ProductionRecord ADD LotNo nvarchar(30) NULL;

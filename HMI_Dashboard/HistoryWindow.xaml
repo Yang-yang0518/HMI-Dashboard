@@ -158,6 +158,25 @@
                                 </DataGrid.Columns>
                             </DataGrid>
                         </TabItem>
+                        <TabItem Header="進出站履歷">
+                            <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                <TextBlock x:Name="LotTrackMessage" Margin="8" Visibility="Collapsed"/>
+                                <DataGrid x:Name="LotTrackGrid" Grid.Row="1" IsReadOnly="True" AutoGenerateColumns="False">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="順序" Binding="{Binding Seq}" Width="65"/>
+                                        <DataGridTextColumn Header="站點" Binding="{Binding StationName}" Width="100"/>
+                                        <DataGridTextColumn Header="機台" Binding="{Binding MachineName}" Width="100"/>
+                                        <DataGridTextColumn Header="進站時間" Binding="{Binding TrackInAt, StringFormat={}{0:yyyy-MM-dd HH:mm:ss}}" Width="155"/>
+                                        <DataGridTextColumn Header="出站時間" Binding="{Binding TrackOutAt, StringFormat={}{0:yyyy-MM-dd HH:mm:ss}, TargetNullValue=加工中}" Width="155"/>
+                                        <DataGridTextColumn Header="加工時間" Binding="{Binding Duration}" Width="100"/>
+                                        <DataGridTextColumn Header="投入" Binding="{Binding InQty}" Width="65"/>
+                                        <DataGridTextColumn Header="良品" Binding="{Binding GoodQty}" Width="65"/>
+                                        <DataGridTextColumn Header="不良" Binding="{Binding DefectQty}" Width="65"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </Grid>
+                        </TabItem>
                     </TabControl>
                 </Grid>
             </TabItem>

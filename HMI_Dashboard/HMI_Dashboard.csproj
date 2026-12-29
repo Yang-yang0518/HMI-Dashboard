@@ -20,6 +20,8 @@
     <EmbeddedResource Include="../Database/003_LotTrace.sql" LogicalName="HMI_Dashboard.Database.003_LotTrace.sql" />
     <EmbeddedResource Include="../Database/004_Downtime.sql" LogicalName="HMI_Dashboard.Database.004_Downtime.sql" />
     <EmbeddedResource Include="../Database/005_AppSession.sql" LogicalName="HMI_Dashboard.Database.005_AppSession.sql" />
+    <EmbeddedResource Include="../Database/005_Routing.sql" LogicalName="HMI_Dashboard.Database.005_Routing.sql" />
+    <EmbeddedResource Include="../Database/006_RoutingDispatch.sql" LogicalName="HMI_Dashboard.Database.006_RoutingDispatch.sql" />
   </ItemGroup>
 
 </Project>

@@ -49,12 +49,14 @@ internal sealed class MasterDataEditor : DataEntryWindow
     private readonly Wpf.TextBox _line = new();
     private readonly Wpf.TextBox _sort = new();
     private readonly Wpf.ComboBox _category = new() { ItemsSource = new[] { "計畫停機", "非計畫停機" }, SelectedIndex = 1 };
+    private readonly Wpf.ComboBox _station = new() { DisplayMemberPath = nameof(MasterDataRow.DisplayName), SelectedValuePath = nameof(MasterDataRow.Code) };
     private readonly MasterDataKind _kind;
     private readonly IReadOnlyList<MasterDataRow> _existing;
     private readonly bool _isNew;
     public MasterDataRow? Result { get; private set; }
 
-    public MasterDataEditor(Window owner, MasterDataKind kind, MasterDataRow? row, IReadOnlyList<MasterDataRow> existing)
+    public MasterDataEditor(Window owner, MasterDataKind kind, MasterDataRow? row, IReadOnlyList<MasterDataRow> existing,
+        IReadOnlyList<MasterDataRow> stations)
         : base(owner, $"{(row is null ? "新增" : "編輯")}{KindName(kind)}")
     {
         _kind = kind;
@@ -71,7 +73,12 @@ internal sealed class MasterDataEditor : DataEntryWindow
         {
             AddField("產線（可空白）", _line);
             AddField("排序", _sort);
+            _station.Items.Add(new MasterDataRow("", "未指派", true));
+            foreach (var station in stations.Where(s => s.IsActive || s.Code == row?.StationCode)) _station.Items.Add(station);
+            _station.SelectedValue = row?.StationCode ?? "";
+            AddField("站點（可留空）", _station);
         }
+        if (kind == MasterDataKind.Station) AddField("排序", _sort);
         if (kind == MasterDataKind.DowntimeReason)
         {
             _category.SelectedItem = row?.Category ?? "非計畫停機";
@@ -86,6 +93,7 @@ internal sealed class MasterDataEditor : DataEntryWindow
         MasterDataKind.Product => "產品",
         MasterDataKind.Machine => "機台",
         MasterDataKind.DowntimeReason => "停機原因",
+        MasterDataKind.Station => "站點",
         _ => "不良原因"
     };
 
@@ -104,7 +112,8 @@ internal sealed class MasterDataEditor : DataEntryWindow
         if (line.Length > 50) { ErrorText.Text = "產線最多 50 個字元。"; return false; }
         if (!int.TryParse(_sort.Text, out var sort)) { ErrorText.Text = "排序必須是整數。"; return false; }
         Result = new MasterDataRow(code, name, true, line.Length == 0 ? null : line, sort,
-            _kind == MasterDataKind.DowntimeReason ? _category.SelectedItem as string : null);
+            _kind == MasterDataKind.DowntimeReason ? _category.SelectedItem as string : null,
+            _kind == MasterDataKind.Machine && _station.SelectedValue is string codeValue && codeValue.Length > 0 ? codeValue : null);
         return true;
     }
 }
@@ -162,7 +171,7 @@ internal sealed class MachineAssignmentWindow : DataEntryWindow
     private readonly Wpf.ComboBox _machine = new();
     public string? MachineId => (_machine.SelectedItem as Wpf.ComboBoxItem)?.Tag as string;
 
-    public MachineAssignmentWindow(Window owner, IReadOnlyList<MachineCard> machines) : base(owner, "指派機台")
+    public MachineAssignmentWindow(Window owner, IReadOnlyList<MachineCard> machines, Func<MachineCard, bool> canAssign) : base(owner, "指派機台")
     {
         _machine.Items.Add(new Wpf.ComboBoxItem { Content = "自動（第一台閒置機台）" });
         foreach (var machine in machines)
@@ -170,7 +179,7 @@ internal sealed class MachineAssignmentWindow : DataEntryWindow
             {
                 Content = $"{machine.Name}（{machine.Status}）",
                 Tag = machine.MachineId,
-                IsEnabled = machine.Status == "待機" && machine.CurrentWorkOrderNo == "—"
+                IsEnabled = canAssign(machine)
             });
         _machine.SelectedIndex = 0;
         AddField("選擇機台", _machine);

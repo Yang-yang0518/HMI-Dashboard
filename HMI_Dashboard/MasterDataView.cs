@@ -13,6 +13,7 @@ public sealed class MasterDataView : Wpf.UserControl
     private readonly HmiRepository _repository = new();
     private readonly List<Page> _pages = new();
     private bool _loaded;
+    private readonly RouteEditorView _routes = new();
     public event EventHandler? MasterDataChanged;
 
     public MasterDataView()
@@ -24,6 +25,8 @@ public sealed class MasterDataView : Wpf.UserControl
             _pages.Add(page);
             tabs.Items.Add(new Wpf.TabItem { Header = MasterDataEditor.KindName(kind), Padding = new Thickness(16, 8, 16, 8), Content = BuildPage(page) });
         }
+        tabs.Items.Add(new Wpf.TabItem { Header = "製程路線", Padding = new Thickness(16, 8, 16, 8), Content = _routes });
+        _routes.RouteChanged += (_, _) => MasterDataChanged?.Invoke(this, EventArgs.Empty);
         Content = tabs;
     }
 
@@ -34,6 +37,7 @@ public sealed class MasterDataView : Wpf.UserControl
         try
         {
             await Task.WhenAll(_pages.Select(ReloadAsync));
+            await _routes.LoadAsync();
             _loaded = true;
         }
         catch (Exception ex) { ReportError("載入基本資料", ex); }
@@ -73,6 +77,7 @@ public sealed class MasterDataView : Wpf.UserControl
         {
             page.Grid.Columns.Add(new Wpf.DataGridTextColumn { Header = "產線", Binding = new Binding(nameof(MasterDataRow.LineName)), Width = 130 });
             page.Grid.Columns.Add(new Wpf.DataGridTextColumn { Header = "排序", Binding = new Binding(nameof(MasterDataRow.SortOrder)), Width = 90 });
+            page.Grid.Columns.Add(new Wpf.DataGridTextColumn { Header = "站點代碼", Binding = new Binding(nameof(MasterDataRow.StationCode)), Width = 110 });
         }
         if (page.Kind == MasterDataKind.DowntimeReason)
             page.Grid.Columns.Add(new Wpf.DataGridTextColumn { Header = "類別", Binding = new Binding(nameof(MasterDataRow.Category)), Width = 130 });
@@ -99,7 +104,8 @@ public sealed class MasterDataView : Wpf.UserControl
         if (owner is null) return;
         var selected = page.Grid.SelectedItem as MasterDataRow;
         if (!isNew && selected is null) { DialogService.ShowWarning(owner, "尚未選取", "請先選取一筆基本資料。"); return; }
-        var editor = new MasterDataEditor(owner, page.Kind, isNew ? null : selected, page.Rows.ToList());
+        var editor = new MasterDataEditor(owner, page.Kind, isNew ? null : selected, page.Rows.ToList(),
+            _pages.First(p => p.Kind == MasterDataKind.Station).Rows.ToList());
         if (editor.ShowDialog() != true || editor.Result is null) return;
         IsEnabled = false;
         try
@@ -107,6 +113,7 @@ public sealed class MasterDataView : Wpf.UserControl
             await Task.Run(() => _repository.SaveMasterData(page.Kind, editor.Result, isNew));
             MasterDataChanged?.Invoke(this, EventArgs.Empty);
             await ReloadAsync(page);
+            if (page.Kind == MasterDataKind.Product || page.Kind == MasterDataKind.Station) await _routes.LoadAsync();
         }
         catch (Exception ex) { ReportError("儲存基本資料", ex); }
         finally { IsEnabled = true; }
@@ -126,11 +133,13 @@ public sealed class MasterDataView : Wpf.UserControl
             {
                 DialogService.ShowWarning(owner, "無法變更狀態", page.Kind == MasterDataKind.Machine && row.IsActive
                     ? "機台正在生產或停機中，無法停用。" : page.Kind == MasterDataKind.DefectReason && row.IsActive
-                        ? "請至少保留一個啟用的不良原因。" : "資料已變更，請重新整理後再試。");
+                        ? "請至少保留一個啟用的不良原因。" : page.Kind == MasterDataKind.Station && row.IsActive
+                            ? "站點仍有生產中的工單或加工紀錄，無法停用。" : "資料已變更，請重新整理後再試。");
                 return;
             }
             MasterDataChanged?.Invoke(this, EventArgs.Empty);
             await ReloadAsync(page);
+            if (page.Kind == MasterDataKind.Product || page.Kind == MasterDataKind.Station) await _routes.LoadAsync();
         }
         catch (Exception ex) { ReportError("變更基本資料狀態", ex); }
         finally { IsEnabled = true; }

@@ -71,10 +71,15 @@ public sealed partial class HmiRepository
             FROM dbo.WorkOrder w OUTER APPLY (SELECT TOP (1) MachineId FROM dbo.Lot
                 WHERE WorkOrderNo=w.WorkOrderNo AND MachineId IS NOT NULL ORDER BY StartedAt DESC) l
             WHERE w.StartedAt<@end AND COALESCE(w.EndedAt,@now)>@start
+              AND NOT EXISTS (SELECT 1 FROM dbo.TrackRecord t WHERE t.WorkOrderNo=w.WorkOrderNo)
               AND (@machine IS NULL OR COALESCE(w.MachineId,l.MachineId)=@machine)"))
         using (var reader = cmd.ExecuteReader())
             while (reader.Read())
                 if (!reader.IsDBNull(0)) orders.Add(new(reader.GetString(0), reader.GetDateTime(1), reader.GetDateTime(2)));
+        using (var cmd = Command(@"SELECT MachineId,TrackInAt,COALESCE(TrackOutAt,@now) FROM dbo.TrackRecord
+            WHERE TrackInAt<@end AND COALESCE(TrackOutAt,@now)>@start AND (@machine IS NULL OR MachineId=@machine)"))
+        using (var reader = cmd.ExecuteReader())
+            while (reader.Read()) orders.Add(new(reader.GetString(0), reader.GetDateTime(1), reader.GetDateTime(2)));
         DateTime? firstSession;
         using (var cmd = Command("SELECT MIN(StartedAt) FROM dbo.AppSession"))
         {
@@ -111,7 +116,7 @@ public sealed partial class HmiRepository
         using (var cmd = Command(@"SELECT COALESCE(m.MachineId,l.MachineId),CONVERT(date,p.RecordedAt),
             SUM(CONVERT(bigint,p.GoodQuantity)),SUM(CONVERT(bigint,p.DefectQuantity))
             FROM dbo.ProductionRecord p LEFT JOIN dbo.Machine m ON m.MachineName=p.MachineName
-            LEFT JOIN dbo.Lot l ON l.LotNo=p.LotNo
+            LEFT JOIN dbo.Lot l ON l.LotNo=p.LotNo AND p.StationCode IS NULL
             WHERE p.RecordedAt>=@start AND p.RecordedAt<@end
               AND (@machine IS NULL OR COALESCE(m.MachineId,l.MachineId)=@machine)
             GROUP BY COALESCE(m.MachineId,l.MachineId),CONVERT(date,p.RecordedAt)"))

@@ -39,11 +39,19 @@ public sealed partial class HmiRepository
     public IReadOnlyList<WorkOrderRow> LoadWorkOrders() => RunResult<IReadOnlyList<WorkOrderRow>>(() =>
     {
         const string sql = @"SELECT w.WorkOrderNo,w.ProductCode,COALESCE(mp.ProductName,w.Product) AS Product,w.TargetQuantity,w.Status,w.MachineId,w.StartedAt,w.EndedAt,m.MachineName,
-            COALESCE(SUM(p.GoodQuantity),0) AS GoodQty,COALESCE(SUM(p.DefectQuantity),0) AS DefectQty
-            FROM dbo.WorkOrder AS w LEFT JOIN dbo.ProductionRecord AS p ON p.WorkOrderNo=w.WorkOrderNo
+            COALESCE(p.GoodQty,0)+COALESCE(l.GoodQty,0) AS GoodQty,COALESCE(p.DefectQty,0)+COALESCE(l.DefectQty,0) AS DefectQty,
+            l.RoutedCount,l.CompletedPlanned,st.Stations
+            FROM dbo.WorkOrder AS w
+            OUTER APPLY (SELECT SUM(GoodQuantity) GoodQty,SUM(DefectQuantity) DefectQty FROM dbo.ProductionRecord
+                WHERE WorkOrderNo=w.WorkOrderNo AND StationCode IS NULL) p
+            OUTER APPLY (SELECT SUM(GoodQuantity) GoodQty,SUM(DefectQuantity) DefectQty,COUNT(*) RoutedCount,
+                COALESCE(SUM(CASE WHEN Status=N'已完成' THEN PlannedQuantity ELSE 0 END),0) CompletedPlanned FROM dbo.Lot
+                WHERE WorkOrderNo=w.WorkOrderNo AND CurrentSeq IS NOT NULL) l
             LEFT JOIN dbo.Product AS mp ON mp.ProductCode=w.ProductCode
             LEFT JOIN dbo.Machine AS m ON m.MachineId=w.MachineId
-            GROUP BY w.WorkOrderNo,w.Product,w.ProductCode,mp.ProductName,w.TargetQuantity,w.Status,w.MachineId,w.StartedAt,w.EndedAt,w.CreatedAt,m.MachineName
+            OUTER APPLY (SELECT STRING_AGG(x.StationName,N'、') AS Stations FROM
+                (SELECT DISTINCT s.StationName FROM dbo.Lot a JOIN dbo.Station s ON s.StationCode=a.CurrentStationCode
+                 WHERE a.WorkOrderNo=w.WorkOrderNo AND a.Status=N'進行中') x) st
             ORDER BY w.CreatedAt DESC";
         using var connection = DatabaseService.OpenConnection();
         using var command = new SqlCommand(sql, connection);
@@ -66,7 +74,11 @@ public sealed partial class HmiRepository
                 EndedAt = reader.IsDBNull(reader.GetOrdinal("EndedAt")) ? null : reader.GetDateTime(reader.GetOrdinal("EndedAt")),
                 GoodQuantity = good,
                 DefectQuantity = defects,
-                Completed = good + defects
+                Completed = good + defects,
+                CompletedLotPlannedQuantity = reader.GetInt32(reader.GetOrdinal("CompletedPlanned")),
+                CurrentStation = reader["Stations"] as string ?? "",
+                RouteProgressQuantity = reader.GetInt32(reader.GetOrdinal("RoutedCount")) > 0
+                    ? Math.Min(reader.GetInt32(reader.GetOrdinal("TargetQuantity")), reader.GetInt32(reader.GetOrdinal("CompletedPlanned")) + defects) : null
             });
         }
         return rows;
@@ -105,7 +117,8 @@ public sealed partial class HmiRepository
         var sql = kind switch
         {
             MasterDataKind.Product => "SELECT ProductCode,ProductName,IsActive,CAST(NULL AS nvarchar(50)),0 FROM dbo.Product WHERE (@activeOnly=0 OR IsActive=1) ORDER BY ProductCode",
-            MasterDataKind.Machine => "SELECT MachineId,MachineName,IsActive,LineName,SortOrder FROM dbo.Machine WHERE (@activeOnly=0 OR IsActive=1) ORDER BY SortOrder,MachineId",
+            MasterDataKind.Machine => "SELECT MachineId,MachineName,IsActive,LineName,SortOrder,StationCode FROM dbo.Machine WHERE (@activeOnly=0 OR IsActive=1) ORDER BY SortOrder,MachineId",
+            MasterDataKind.Station => "SELECT StationCode,StationName,IsActive,CAST(NULL AS nvarchar(50)),SortOrder FROM dbo.Station WHERE (@activeOnly=0 OR IsActive=1) ORDER BY SortOrder,StationCode",
             MasterDataKind.DefectReason => "SELECT ReasonCode,ReasonName,IsActive,CAST(NULL AS nvarchar(50)),0 FROM dbo.DefectReason WHERE (@activeOnly=0 OR IsActive=1) ORDER BY ReasonCode",
             MasterDataKind.DowntimeReason => "SELECT ReasonCode,ReasonName,IsActive,Category,0 FROM dbo.DowntimeReason WHERE (@activeOnly=0 OR IsActive=1) ORDER BY ReasonCode",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
@@ -117,7 +130,8 @@ public sealed partial class HmiRepository
         var rows = new List<MasterDataRow>();
         while (reader.Read()) rows.Add(new MasterDataRow(reader.GetString(0), reader.GetString(1), reader.GetBoolean(2),
             kind == MasterDataKind.Machine && !reader.IsDBNull(3) ? reader.GetString(3) : null, reader.GetInt32(4),
-            kind == MasterDataKind.DowntimeReason ? reader.GetString(3) : null));
+            kind == MasterDataKind.DowntimeReason ? reader.GetString(3) : null,
+            kind == MasterDataKind.Machine && !reader.IsDBNull(5) ? reader.GetString(5) : null));
         return rows;
     });
 
@@ -127,8 +141,13 @@ public sealed partial class HmiRepository
         {
             (MasterDataKind.Product, true) => "INSERT dbo.Product(ProductCode,ProductName) VALUES(@code,@name)",
             (MasterDataKind.Product, false) => "UPDATE dbo.Product SET ProductName=@name WHERE ProductCode=@code",
-            (MasterDataKind.Machine, true) => "INSERT dbo.Machine(MachineId,MachineName,LineName,SortOrder) VALUES(@code,@name,@line,@sort)",
-            (MasterDataKind.Machine, false) => "UPDATE dbo.Machine SET MachineName=@name,LineName=@line,SortOrder=@sort WHERE MachineId=@code",
+            (MasterDataKind.Machine, true) => "INSERT dbo.Machine(MachineId,MachineName,LineName,SortOrder,StationCode) VALUES(@code,@name,@line,@sort,@station)",
+            (MasterDataKind.Machine, false) => @"UPDATE m SET MachineName=@name,LineName=@line,SortOrder=@sort,StationCode=@station FROM dbo.Machine m
+                WHERE MachineId=@code AND (ISNULL(StationCode,N'')=ISNULL(@station,N'') OR
+                (NOT EXISTS(SELECT 1 FROM dbo.TrackRecord t WHERE t.MachineId=m.MachineId AND t.TrackOutAt IS NULL)
+                AND NOT EXISTS(SELECT 1 FROM dbo.WorkOrder w WHERE w.MachineId=m.MachineId AND w.Status=N'生產中')))",
+            (MasterDataKind.Station, true) => "INSERT dbo.Station(StationCode,StationName,SortOrder) VALUES(@code,@name,@sort)",
+            (MasterDataKind.Station, false) => "UPDATE dbo.Station SET StationName=@name,SortOrder=@sort WHERE StationCode=@code",
             (MasterDataKind.DefectReason, true) => "INSERT dbo.DefectReason(ReasonCode,ReasonName) VALUES(@code,@name)",
             (MasterDataKind.DefectReason, false) => "UPDATE dbo.DefectReason SET ReasonName=@name WHERE ReasonCode=@code",
             (MasterDataKind.DowntimeReason, true) => "INSERT dbo.DowntimeReason(ReasonCode,ReasonName,Category) VALUES(@code,@name,@category)",
@@ -142,7 +161,8 @@ public sealed partial class HmiRepository
         command.Parameters.Add("@line", SqlDbType.NVarChar, 50).Value = (object?)row.LineName ?? DBNull.Value;
         command.Parameters.Add("@sort", SqlDbType.Int).Value = row.SortOrder;
         command.Parameters.Add("@category", SqlDbType.NVarChar, 20).Value = (object?)row.Category ?? DBNull.Value;
-        command.ExecuteNonQuery();
+        command.Parameters.Add("@station", SqlDbType.NVarChar, 20).Value = (object?)row.StationCode ?? DBNull.Value;
+        if (command.ExecuteNonQuery() != 1) throw new DatabaseOperationException("機台正在生產，無法變更站點，或資料已變更。", new InvalidOperationException());
     });
 
     public bool SetMasterDataActive(MasterDataKind kind, string code, bool active) => RunResult<bool>(() =>
@@ -153,8 +173,13 @@ public sealed partial class HmiRepository
             MasterDataKind.DefectReason => @"UPDATE dbo.DefectReason SET IsActive=@active WHERE ReasonCode=@code
                 AND (@active=1 OR EXISTS(SELECT 1 FROM dbo.DefectReason WITH (UPDLOCK,HOLDLOCK) WHERE IsActive=1 AND ReasonCode<>@code))",
             MasterDataKind.DowntimeReason => "UPDATE dbo.DowntimeReason SET IsActive=@active WHERE ReasonCode=@code",
+            MasterDataKind.Station => @"UPDATE dbo.Station SET IsActive=@active WHERE StationCode=@code AND
+                (@active=1 OR (NOT EXISTS(SELECT 1 FROM dbo.TrackRecord t WHERE t.StationCode=@code AND t.TrackOutAt IS NULL)
+                AND NOT EXISTS(SELECT 1 FROM dbo.RouteStep r JOIN dbo.WorkOrder w ON w.ProductCode=r.ProductCode
+                    WHERE r.StationCode=@code AND w.Status=N'生產中'))) ",
             MasterDataKind.Machine => @"UPDATE m SET IsActive=@active FROM dbo.Machine m WHERE m.MachineId=@code
                 AND (@active=1 OR (NOT EXISTS (SELECT 1 FROM dbo.WorkOrder w WHERE w.MachineId=m.MachineId AND w.Status=@running)
+                AND NOT EXISTS (SELECT 1 FROM dbo.TrackRecord t WHERE t.MachineId=m.MachineId AND t.TrackOutAt IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM dbo.DowntimeRecord d WHERE d.MachineId=m.MachineId AND d.EndedAt IS NULL)))",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
@@ -176,20 +201,24 @@ public sealed partial class HmiRepository
         }
         if (IsMachineAssigned(connection, transaction, workOrderNo, machineId)) return null;
         if (HasOpenDowntime(connection, transaction, machineId)) return null;
+        if (HasOpenTrack(connection, transaction, machineId)) return null;
+        if (NextRouteStep(connection, transaction, workOrderNo, 0) is not null) return null;
         using var command = new SqlCommand("UPDATE dbo.WorkOrder SET Status=@running,MachineId=@machine,StartedAt=COALESCE(StartedAt,SYSDATETIME()),EndedAt=NULL WHERE WorkOrderNo=@number AND Status=@waiting", connection, transaction);
         command.Parameters.Add("@number", SqlDbType.NVarChar, 30).Value = workOrderNo;
         command.Parameters.Add("@machine", SqlDbType.NVarChar, 20).Value = machineId;
         command.Parameters.Add("@running", SqlDbType.NVarChar, 20).Value = "生產中";
         command.Parameters.Add("@waiting", SqlDbType.NVarChar, 20).Value = "待開始";
         var updated = command.ExecuteNonQuery() == 1;
-        return updated ? InsertLot(connection, transaction, workOrderNo, machineId, plannedQuantity) : null;
+        if (!updated) return null;
+        return InsertLot(connection, transaction, workOrderNo, machineId, plannedQuantity);
     }));
 
     public bool TryRecoverRunningWorkOrder(string workOrderNo, string machineId) => RunResult<bool>(() =>
     {
         using var connection = DatabaseService.OpenConnection();
         using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
-        if (IsMachineAssigned(connection, transaction, workOrderNo, machineId)) { transaction.Rollback(); return false; }
+        if (IsMachineAssigned(connection, transaction, workOrderNo, machineId) || HasOpenTrack(connection, transaction, machineId))
+        { transaction.Rollback(); return false; }
         using var command = new SqlCommand("UPDATE dbo.WorkOrder SET MachineId=@machine WHERE WorkOrderNo=@number AND Status=@running", connection, transaction);
         command.Parameters.Add("@number", SqlDbType.NVarChar, 30).Value = workOrderNo;
         command.Parameters.Add("@machine", SqlDbType.NVarChar, 20).Value = machineId;
@@ -239,7 +268,10 @@ public sealed partial class HmiRepository
     public DailyProductionStats LoadDailyStats(DateTime day) => RunResult<DailyProductionStats>(() =>
     {
         const string sql = @"SELECT
-            (SELECT COALESCE(SUM(GoodQuantity),0) FROM dbo.ProductionRecord WHERE RecordedAt>=@day AND RecordedAt<@tomorrow),
+            (SELECT COALESCE(SUM(p.GoodQuantity),0) FROM dbo.ProductionRecord p
+             WHERE p.RecordedAt>=@day AND p.RecordedAt<@tomorrow AND p.StationCode IS NULL)
+            + (SELECT COALESCE(SUM(l.GoodQuantity),0) FROM dbo.Lot l WHERE l.CurrentSeq IS NOT NULL
+                AND l.Status=N'已完成' AND l.EndedAt>=@day AND l.EndedAt<@tomorrow),
             (SELECT COALESCE(SUM(DefectQuantity),0) FROM dbo.ProductionRecord WHERE RecordedAt>=@day AND RecordedAt<@tomorrow),
             (SELECT COUNT(*) FROM dbo.EventLog WHERE EventType=@alarmType AND OccurredAt>=@day AND OccurredAt<@tomorrow)";
         using var connection = DatabaseService.OpenConnection();
@@ -259,7 +291,7 @@ public sealed partial class HmiRepository
         var machines = new List<string>();
         using (var command = new SqlCommand(@"SELECT DISTINCT COALESCE(m.MachineName,e.MachineName) AS MachineName
             FROM dbo.EventLog e LEFT JOIN dbo.Lot l ON l.LotNo=e.LotNo
-            LEFT JOIN dbo.Machine m ON m.MachineId=COALESCE(l.MachineId,e.MachineName)
+            LEFT JOIN dbo.Machine m ON m.MachineName=e.MachineName OR m.MachineId=e.MachineName
             WHERE COALESCE(m.MachineName,e.MachineName) IS NOT NULL ORDER BY MachineName", connection))
         using (var reader = command.ExecuteReader())
             while (reader.Read()) machines.Add(reader.GetString(0));
@@ -277,7 +309,7 @@ public sealed partial class HmiRepository
         var machines = new List<string>();
         using (var command = new SqlCommand(@"SELECT DISTINCT COALESCE(m.MachineName,p.MachineName) AS MachineName
             FROM dbo.ProductionRecord p LEFT JOIN dbo.Lot l ON l.LotNo=p.LotNo
-            LEFT JOIN dbo.Machine m ON m.MachineId=COALESCE(l.MachineId,p.MachineName) ORDER BY MachineName", connection))
+            LEFT JOIN dbo.Machine m ON m.MachineName=p.MachineName OR m.MachineId=p.MachineName ORDER BY MachineName", connection))
         using (var reader = command.ExecuteReader())
             while (reader.Read()) machines.Add(reader.GetString(0));
 
@@ -295,7 +327,7 @@ public sealed partial class HmiRepository
             INNER JOIN dbo.WorkOrder AS w ON w.WorkOrderNo=p.WorkOrderNo
             LEFT JOIN dbo.Product AS mp ON mp.ProductCode=w.ProductCode
             LEFT JOIN dbo.Lot l ON l.LotNo=p.LotNo
-            LEFT JOIN dbo.Machine m ON m.MachineId=COALESCE(l.MachineId,p.MachineName)
+            LEFT JOIN dbo.Machine m ON m.MachineName=p.MachineName OR m.MachineId=p.MachineName
             WHERE p.RecordedAt>=@start AND p.RecordedAt<@end
               AND (@machine IS NULL OR COALESCE(m.MachineName,p.MachineName)=@machine)
               AND (@workOrder IS NULL OR p.WorkOrderNo=@workOrder)
@@ -319,7 +351,7 @@ public sealed partial class HmiRepository
         const string sql = @"SELECT e.Id,e.EventType,e.Value,e.OccurredAt,COALESCE(m.MachineName,e.MachineName) AS MachineName,
             e.WorkOrderNo,COALESCE(e.LotNo,N'—') AS LotNo
             FROM dbo.EventLog e LEFT JOIN dbo.Lot l ON l.LotNo=e.LotNo
-            LEFT JOIN dbo.Machine m ON m.MachineId=COALESCE(l.MachineId,e.MachineName)
+            LEFT JOIN dbo.Machine m ON m.MachineName=e.MachineName OR m.MachineId=e.MachineName
             WHERE e.OccurredAt>=@start AND e.OccurredAt<@end
               AND (@machine IS NULL OR COALESCE(m.MachineName,e.MachineName)=@machine)
               AND (@workOrder IS NULL OR e.WorkOrderNo=@workOrder)

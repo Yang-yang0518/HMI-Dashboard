@@ -263,6 +263,7 @@ public partial class HistoryWindow : Window
         _traceRequest++;
         LotSummary.Text = message;
         ReasonGrid.ItemsSource = LotEventGrid.ItemsSource = LotProductionGrid.ItemsSource = null;
+        LotTrackGrid.ItemsSource = null; LotTrackMessage.Visibility = Visibility.Collapsed;
     }
 
     private async void LotGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -275,6 +276,7 @@ public partial class HistoryWindow : Window
         string end = row["EndedAt"] == DBNull.Value ? "—" : Convert.ToDateTime(row["EndedAt"]).ToString("yyyy-MM-dd HH:mm:ss");
         LotSummary.Text = $"批號 {lotNo}　｜　工單 {row["WorkOrderNo"]}　｜　產品 {row["Product"]}　｜　機台 {row["MachineName"]}\n開始 {Convert.ToDateTime(row["StartedAt"]):yyyy-MM-dd HH:mm:ss}　｜　結束 {end}　｜　良率 {yield}";
         ReasonGrid.ItemsSource = LotEventGrid.ItemsSource = LotProductionGrid.ItemsSource = null;
+        LotTrackGrid.ItemsSource = null; LotTrackMessage.Visibility = Visibility.Collapsed;
         try
         {
             var details = await Task.Run(() => _repository.LoadLotTrace(lotNo));
@@ -282,6 +284,12 @@ public partial class HistoryWindow : Window
             ReasonGrid.ItemsSource = details.Reasons.DefaultView;
             LotEventGrid.ItemsSource = details.Events.DefaultView;
             LotProductionGrid.ItemsSource = details.Production.DefaultView;
+            LotTrackGrid.ItemsSource = details.Tracks.DefaultView;
+            if (details.Tracks.Rows.Count == 0)
+            {
+                LotTrackMessage.Text = row.Row.IsNull("CurrentSeq") ? "單站直產，無進出站紀錄" : "尚未進站，暫無進出站紀錄";
+                LotTrackMessage.Visibility = Visibility.Visible;
+            }
         }
         catch (Exception ex)
         {
@@ -329,6 +337,13 @@ public partial class HistoryWindow : Window
                 foreach (var entry in details)
                     foreach (DataRow row in entry.Details.Events.Rows)
                         writer.WriteLine(string.Join(",", new object[] { entry.Lot, row["EventType"], EventTemperature(row["Value"]), row["MachineName"], row["OccurredAt"] }.Select(Csv)));
+                writer.WriteLine();
+                writer.WriteLine("進出站履歷");
+                writer.WriteLine("批號,順序,站點,機台,進站時間,出站時間,加工時間,投入,良品,不良");
+                foreach (var entry in details)
+                    foreach (DataRow row in entry.Details.Tracks.Rows)
+                        writer.WriteLine(string.Join(",", new object[] { entry.Lot, row["Seq"], row["StationName"], row["MachineName"],
+                            row["TrackInAt"], row["TrackOutAt"], row["Duration"], row["InQty"], row["GoodQty"], row["DefectQty"] }.Select(Csv)));
             });
             DialogService.ShowInfo(this, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
         }

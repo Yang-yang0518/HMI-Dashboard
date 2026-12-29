@@ -16,6 +16,8 @@ public sealed class MachineCard : INotifyPropertyChanged
     private double _temperature; public double Temperature { get => _temperature; set { _temperature = value; Changed(); } }
     private double _pressure; public double Pressure { get => _pressure; set { _pressure = value; Changed(); } }
     private string _currentWorkOrderNo = "—"; public string CurrentWorkOrderNo { get => _currentWorkOrderNo; set { _currentWorkOrderNo = value; Changed(); } }
+    private string _currentLotNo = "—"; public string CurrentLotNo { get => _currentLotNo; set { _currentLotNo = value; Changed(); } }
+    private string _stationName = "—"; public string StationName { get => _stationName; set { if (_stationName == value) return; _stationName = value; Changed(); } }
     public bool WarningActive { get; set; }
     public int RecoverySeconds { get; set; }
     private string? _downtimeReason;
@@ -30,6 +32,8 @@ public sealed class MachineCard : INotifyPropertyChanged
 
 public sealed class WorkOrderRow : INotifyPropertyChanged
 {
+    private string _currentStation = "";
+    public string CurrentStation { get => _currentStation; set { if (_currentStation == value) return; _currentStation = value; Changed(); } }
     public string WorkOrderNo { get; set; } = "";
     private string _product = ""; public string Product { get => _product; set { _product = value; Changed(); } }
     public string? ProductCode { get; set; }
@@ -45,14 +49,17 @@ public sealed class WorkOrderRow : INotifyPropertyChanged
     private int _defectQuantity; public int DefectQuantity { get => _defectQuantity; set { _defectQuantity = value; Changed(); } }
     public DateTime? StartedAt { get; set; }
     public DateTime? EndedAt { get; set; }
-    public double Progress => TargetQuantity == 0 ? 0 : Math.Min(100, Completed * 100.0 / TargetQuantity);
+    private int? _routeProgressQuantity;
+    public int CompletedLotPlannedQuantity { get; set; }
+    public int? RouteProgressQuantity { get => _routeProgressQuantity; set { _routeProgressQuantity = value; Changed(); Changed(nameof(Progress)); } }
+    public double Progress => TargetQuantity == 0 ? 0 : Math.Min(100, (RouteProgressQuantity ?? Completed) * 100.0 / TargetQuantity);
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-public enum MasterDataKind { Product, Machine, DefectReason, DowntimeReason }
+public enum MasterDataKind { Product, Machine, DefectReason, DowntimeReason, Station }
 
-public sealed record MasterDataRow(string Code, string Name, bool IsActive, string? LineName = null, int SortOrder = 0, string? Category = null)
+public sealed record MasterDataRow(string Code, string Name, bool IsActive, string? LineName = null, int SortOrder = 0, string? Category = null, string? StationCode = null)
 {
     public string DisplayName => $"{Code} {Name}";
     public string StatusText => IsActive ? "啟用" : "停用";
