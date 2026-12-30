@@ -20,7 +20,7 @@ internal sealed class WipWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         SetResourceReference(StyleProperty, "MaterialDesignWindow");
         SetResourceReference(BackgroundProperty, "SurfaceBrush");
-        var layout = new Wpf.Grid { Margin = new Thickness(16) };
+        var layout = new Wpf.Grid { Margin = ThemePalette.Insets("Space16") };
         layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
@@ -28,7 +28,7 @@ internal sealed class WipWindow : Window
         var actions = new Wpf.WrapPanel();
         void Button(string text, Func<Task> action)
         {
-            var button = new Wpf.Button { Content = text, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(12, 5, 12, 5) };
+            var button = new Wpf.Button { Content = text, Margin = ThemePalette.Insets("Spacing0_0_8_8"), Padding = ThemePalette.Insets("Spacing12_4_12_4") };
             button.Click += async (_, _) =>
             {
                 button.IsEnabled = false;
@@ -47,7 +47,7 @@ internal sealed class WipWindow : Window
         AddColumns(_lots, ("LotNo", "批號"), ("WorkOrderNo", "工單"), ("StationName", "站點"),
             ("StationState", "站點狀態"), ("WipQty", "在製數量"), ("IsHold", "暫停"), ("HoldReason", "暫停原因"), ("GoodQuantity", "累計良品"), ("DefectQuantity", "累計不良"));
         Wpf.Grid.SetRow(_lots, 1); layout.Children.Add(_lots);
-        var heading = new Wpf.TextBlock { Text = "站點進出紀錄", Margin = new Thickness(0, 12, 0, 6) };
+        var heading = new Wpf.TextBlock { Text = "站點進出紀錄", Margin = ThemePalette.Insets("Spacing0_12_0_8") };
         Wpf.Grid.SetRow(heading, 2); layout.Children.Add(heading);
         AddColumns(_tracks, ("Seq", "順序"), ("StationName", "站點"), ("MachineName", "機台"),
             ("TrackInAt", "進站時間"), ("TrackOutAt", "出站時間"), ("InQty", "投入"), ("GoodQty", "良品"), ("DefectQty", "不良"));

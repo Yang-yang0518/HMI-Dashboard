@@ -9,22 +9,21 @@ using System.Windows;
 
 namespace HMI_Dashboard;
 
-public partial class HistoryWindow
+public partial class HistoryView
 {
     private OeeReport? _oeeReport;
 
     private void InitializeOeeControls()
     {
         OeeStartDate.SelectedDate = OeeEndDate.SelectedDate = DateTime.Today;
-        OeeChart.LegendTextPaint = new SolidColorPaint(new SKColor(203, 213, 225));
+        OeeChart.LegendTextPaint = new SolidColorPaint(ThemePalette.Color("MutedBrush"));
         OeeChart.LegendBackgroundPaint = new SolidColorPaint(SKColors.Transparent);
-        OeeChart.TooltipTextPaint = new SolidColorPaint(new SKColor(203, 213, 225));
-        OeeChart.TooltipBackgroundPaint = new SolidColorPaint(new SKColor(30, 41, 59));
+        OeeChart.TooltipTextPaint = new SolidColorPaint(ThemePalette.Color("MutedBrush"));
+        OeeChart.TooltipBackgroundPaint = new SolidColorPaint(ThemePalette.Color("RaisedBrush"));
         OeeChart.FindingStrategy = FindingStrategy.CompareAllTakeClosest;
-        Loaded += OeeLoaded;
     }
 
-    private async void OeeLoaded(object sender, RoutedEventArgs e)
+    private async Task LoadOeeAsync()
     {
         try
         {
@@ -48,23 +47,33 @@ public partial class HistoryWindow
             var machine = OeeMachineFilter.SelectedValue as string;
             var report = await Task.Run(() => _repository.QueryOee(start, end, string.IsNullOrEmpty(machine) ? null : machine));
             _oeeReport = report;
+            var planned = report.Machines.Sum(m => m.PlannedSeconds);
+            var run = report.Machines.Sum(m => m.RunSeconds);
+            var total = report.Machines.Sum(m => m.Good + m.Defect);
+            LineOee.Text = report.WeightedOee.ToString("P1");
+            LineAvailability.Value = planned == 0 ? 0 : Math.Clamp(run / planned, 0, 1);
+            LinePerformance.Value = run == 0 ? 0 : Math.Clamp(total / (run * ProductionSimulationService.NominalUnitsPerSecond), 0, 1);
+            LineQuality.Value = total == 0 ? 0 : report.Machines.Sum(m => m.Good) / (double)total;
             OeeSummaryGrid.ItemsSource = report.Machines;
             DowntimeGrid.ItemsSource = report.Details;
             DowntimeReasonGrid.ItemsSource = report.Reasons;
             var days = report.Trend.Select(t => t.Day).Distinct().OrderBy(d => d).ToList();
-            var colors = new[] { new SKColor(56,189,248), new SKColor(34,197,94), new SKColor(250,204,21), new SKColor(244,114,182), new SKColor(167,139,250) };
+            OeeChart.Visibility = days.Count < 2 ? Visibility.Collapsed : Visibility.Visible;
+            OeeTrendMessage.Visibility = days.Count < 2 ? Visibility.Visible : Visibility.Collapsed;
+            var accent = ThemePalette.Color("AccentBrush");
+            var colors = new[] { accent, accent.WithAlpha(210), accent.WithAlpha(175), accent.WithAlpha(145) };
             var series = new List<ISeries>();
             foreach (var group in report.Trend.GroupBy(t => (t.MachineId, t.MachineName)))
             {
                 var zeroOnly = group.All(t => t.Oee == 0);
-                var color = zeroOnly ? new SKColor(100, 116, 139, 150) : colors[series.Count % colors.Length];
+                var color = zeroOnly ? ThemePalette.Color("IdleBrush").WithAlpha(100) : colors[series.Count % colors.Length];
                 var machineName = group.Key.MachineName;
                 series.Add(new LineSeries<double>
                 {
                     Name = machineName,
                     Values = group.OrderBy(t => t.Day).Select(t => t.Oee).ToArray(),
                     Stroke = new SolidColorPaint(color, 2), Fill = null, GeometrySize = 6,
-                    GeometryFill = new SolidColorPaint(color), GeometryStroke = new SolidColorPaint(color, 1),
+                    GeometryFill = new SolidColorPaint(ThemePalette.Color("SurfaceBrush")), GeometryStroke = new SolidColorPaint(color, 1),
                     LineSmoothness = 0.65, ZIndex = zeroOnly ? 0 : 1,
                     XToolTipLabelFormatter = _ => LiveCharts.IgnoreToolTipLabel,
                     YToolTipLabelFormatter = point => $"{machineName}  {(point.Index >= 0 && point.Index < days.Count ? days[point.Index].ToString("yyyy-MM-dd") : "")}  {point.Coordinate.PrimaryValue:P1}"
@@ -72,12 +81,12 @@ public partial class HistoryWindow
             }
             OeeChart.Series = series;
             OeeChart.XAxes = new[] { new Axis { Labels = days.Select(d => d.ToString("MM/dd")).ToArray(),
-                TextSize = 12, LabelsPaint = new SolidColorPaint(new SKColor(203, 213, 225)),
-                SeparatorsPaint = new SolidColorPaint(new SKColor(71, 85, 105, 90)) { StrokeThickness = 1 } } };
+                TextSize = 12, LabelsPaint = new SolidColorPaint(ThemePalette.Color("MutedBrush")),
+                SeparatorsPaint = new SolidColorPaint(ThemePalette.Color("ChartGridBrush")) { StrokeThickness = 1 } } };
             OeeChart.YAxes = new[] { new Axis { MinLimit = 0, MaxLimit = 1, MinStep = 0.2, ForceStepToMin = true,
-                TextSize = 12, Labeler = value => value.ToString("P0"),
-                LabelsPaint = new SolidColorPaint(new SKColor(203, 213, 225)),
-                SeparatorsPaint = new SolidColorPaint(new SKColor(71, 85, 105, 120)) { StrokeThickness = 1 } } };
+                Name = "OEE (%)", TextSize = 12, Labeler = value => value.ToString("P0"),
+                LabelsPaint = new SolidColorPaint(ThemePalette.Color("MutedBrush")),
+                SeparatorsPaint = new SolidColorPaint(ThemePalette.Color("BorderBrush")) { StrokeThickness = 1 } } };
         }
         catch (Exception ex) { ReportOeeError("查詢稼動分析", ex); }
         finally { OeeQueryButton.Content = "查詢"; OeeQueryButton.IsEnabled = true; }
@@ -86,12 +95,12 @@ public partial class HistoryWindow
     private void ReportOeeError(string operation, Exception ex)
     {
         MainWindow.LogException(operation, ex);
-        DialogService.ShowError(this, $"{operation}失敗", FriendlyDatabaseMessage(ex));
+        DialogService.ShowError(DialogOwner, $"{operation}失敗", FriendlyDatabaseMessage(ex));
     }
 
     private void OeeExport_Click(object sender, RoutedEventArgs e)
     {
-        if (_oeeReport is null) { DialogService.ShowWarning(this, "沒有分析資料", "請先執行查詢。"); return; }
+        if (_oeeReport is null) { DialogService.ShowWarning(DialogOwner, "沒有分析資料", "請先執行查詢。"); return; }
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             FileName = $"OEE_{DateTime.Now:yyyyMMdd_HHmmss}.csv", DefaultExt = ".csv", Filter = "CSV 檔案|*.csv"
@@ -116,12 +125,12 @@ public partial class HistoryWindow
             foreach (var d in _oeeReport.Details)
                 Row(d.MachineName, d.WorkOrderNo, d.ReasonName, d.Category, d.StartedAt.ToString("yyyy-MM-dd HH:mm:ss"),
                     d.EndedAt?.ToString("yyyy-MM-dd HH:mm:ss") ?? "進行中", d.Duration, d.Source, d.Note);
-            DialogService.ShowInfo(this, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
+            DialogService.ShowInfo(DialogOwner, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
         }
         catch (Exception ex)
         {
             MainWindow.LogException("匯出稼動分析", ex);
-            DialogService.ShowError(this, "CSV 匯出失敗", ex.Message);
+            DialogService.ShowError(DialogOwner, "CSV 匯出失敗", ex.Message);
         }
     }
 }

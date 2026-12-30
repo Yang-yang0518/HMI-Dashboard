@@ -30,8 +30,9 @@ public static class DialogService
     public static string? ShowInput(Window? owner, string title, string prompt, string defaultValue,
         Func<string, string?>? validator)
     {
-        var input = new TextBox { Text = defaultValue ?? string.Empty, MinWidth = 320, Margin = new Thickness(0, 8, 0, 0) };
-        var error = new TextBlock { Foreground = System.Windows.Media.Brushes.Red, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0), Visibility = Visibility.Collapsed };
+        var input = new TextBox { Text = defaultValue ?? string.Empty, MinWidth = 320, Margin = ThemePalette.Insets("Spacing0_8_0_0") };
+        var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = ThemePalette.Insets("Spacing0_4_0_0"), Visibility = Visibility.Collapsed };
+        error.SetResourceReference(TextBlock.ForegroundProperty, "AlarmBrush");
         var dialog = new Window
         {
             Title = title,
@@ -44,14 +45,14 @@ public static class DialogService
             WindowStartupLocation = owner is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner
         };
 
-        var content = new StackPanel { Margin = new Thickness(18) };
+        var content = new StackPanel { Margin = ThemePalette.Insets("Space16") };
         content.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap });
         content.Children.Add(input);
         content.Children.Add(error);
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-        var accept = new Button { Content = "確定", IsDefault = true, MinWidth = 76, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(10, 5, 10, 5) };
-        var cancel = new Button { Content = "取消", IsCancel = true, MinWidth = 76, Padding = new Thickness(10, 5, 10, 5) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = ThemePalette.Insets("Spacing0_16_0_0") };
+        var accept = new Button { Content = "確定", IsDefault = true, MinWidth = 76, Margin = ThemePalette.Insets("Spacing0_0_8_0"), Padding = ThemePalette.Insets("Spacing12_4_12_4") };
+        var cancel = new Button { Content = "取消", IsCancel = true, MinWidth = 76, Padding = ThemePalette.Insets("Spacing12_4_12_4") };
         accept.Click += (_, _) =>
         {
             var validationMessage = string.IsNullOrWhiteSpace(input.Text)

@@ -9,7 +9,7 @@ internal sealed class RouteEditorView : Wpf.UserControl
     private readonly Wpf.ListBox _products = new() { DisplayMemberPath = nameof(MasterDataRow.DisplayName) };
     private readonly Wpf.ListBox _steps = new() { DisplayMemberPath = nameof(MasterDataRow.DisplayName) };
     private readonly Wpf.ComboBox _stations = new() { DisplayMemberPath = nameof(MasterDataRow.DisplayName) };
-    private readonly Wpf.TextBlock _status = new() { Margin = new Thickness(0, 8, 0, 8), TextWrapping = TextWrapping.Wrap };
+    private readonly Wpf.TextBlock _status = new() { Margin = ThemePalette.Insets("Spacing0_8_0_8"), TextWrapping = TextWrapping.Wrap };
     private readonly Wpf.StackPanel _actions = new();
     private List<MasterDataRow> _stationRows = new();
     private int _request;
@@ -18,11 +18,11 @@ internal sealed class RouteEditorView : Wpf.UserControl
 
     public RouteEditorView()
     {
-        var grid = new Wpf.Grid { Margin = new Thickness(12) };
+        var grid = new Wpf.Grid { Margin = ThemePalette.Insets("Space12") };
         grid.ColumnDefinitions.Add(new() { Width = new GridLength(260) });
         grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        var left = new Wpf.DockPanel { Margin = new Thickness(0, 0, 16, 0) };
-        var title = new Wpf.TextBlock { Text = "選擇產品", Margin = new Thickness(0, 0, 0, 8) };
+        var left = new Wpf.DockPanel { Margin = ThemePalette.Insets("Spacing0_0_16_0") };
+        var title = new Wpf.TextBlock { Text = "選擇產品", Margin = ThemePalette.Insets("Spacing0_0_0_8") };
         Wpf.DockPanel.SetDock(title, Wpf.Dock.Top); left.Children.Add(title); left.Children.Add(_products);
         grid.Children.Add(left);
         var right = new Wpf.DockPanel();
@@ -30,10 +30,10 @@ internal sealed class RouteEditorView : Wpf.UserControl
         var top = new Wpf.StackPanel();
         top.Children.Add(new Wpf.TextBlock { Text = "站點順序" }); top.Children.Add(_status);
         _actions.Children.Add(_stations);
-        var buttons = new Wpf.WrapPanel { Margin = new Thickness(0, 8, 0, 8) };
+        var buttons = new Wpf.WrapPanel { Margin = ThemePalette.Insets("Spacing0_8_0_8") };
         void AddButton(string label, Action action)
         {
-            var button = new Wpf.Button { Content = label, Margin = new Thickness(0, 0, 8, 4), Padding = new Thickness(10, 4, 10, 4) };
+            var button = new Wpf.Button { Content = label, Margin = ThemePalette.Insets("Spacing0_0_8_4"), Padding = ThemePalette.Insets("Spacing12_4_12_4") };
             button.Click += (_, _) => action(); buttons.Children.Add(button);
         }
         AddButton("新增站點", () => { if (_stations.SelectedItem is MasterDataRow station) _steps.Items.Add(station); UpdateEmpty(); });

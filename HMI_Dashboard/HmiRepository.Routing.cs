@@ -417,7 +417,7 @@ public sealed partial class HmiRepository
              WHERE t.StationCode=s.StationCode AND t.TrackOutAt IS NULL AND m.IsActive=1 AND NOT EXISTS
              (SELECT 1 FROM dbo.DowntimeRecord d WHERE d.MachineId=t.MachineId AND d.EndedAt IS NULL)) RunningCount,
             SUM(CASE WHEN w.StationState=N'待進站' THEN 1 ELSE 0 END) WaitingCount,
-            SUM(CASE WHEN w.StationState=N'加工中' THEN 1 ELSE 0 END) ProcessingCount,COALESCE(SUM(w.WipQty),0) WipQty
+            SUM(CASE WHEN w.StationState=N'加工中' THEN 1 ELSE 0 END) ProcessingCount, SUM(CASE WHEN w.IsHold=1 THEN 1 ELSE 0 END) HoldCount,COALESCE(SUM(w.WipQty),0) WipQty
             FROM dbo.Station s LEFT JOIN wip w ON w.StationCode=s.StationCode WHERE s.IsActive=1 OR w.LotNo IS NOT NULL
             GROUP BY s.StationCode,s.StationName,s.SortOrder ORDER BY s.SortOrder,s.StationCode", connection);
         var stations = ReadTable(summary);

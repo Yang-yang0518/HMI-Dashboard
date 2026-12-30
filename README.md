@@ -4,6 +4,8 @@
 
 > 所有機台資料皆為程式模擬，未連接實體設備。
 
+介面採「左側導覽列＋右側內容」的深色暖橘主題：產線總覽、在製品 WIP、稼動分析、基本資料、歷史查詢、單機 HMI 六個頁面，每頁頂部顯示標題與主要操作，狀態以色點與膠囊標籤呈現。
+
 ## 技術堆疊
 - C# WPF（.NET 8）
 - MaterialDesignInXamlToolkit（深色主題）
@@ -96,7 +98,7 @@ flowchart LR
 
 | 元件 | 職責 |
 |------|------|
-| MainWindow | 產線總覽、單機 HMI、基本資料、工單與停機操作、KPI 與通知 |
+| MainWindow | 側邊導覽、產線總覽、單機 HMI、基本資料、工單與停機操作、KPI 與通知 |
 | HistoryWindow | 警報事件、生產紀錄、批號追溯、稼動分析與 CSV 匯出 |
 | MasterDataView / DataEntryWindows | 基本資料的列表、搜尋、新增與編輯視窗 |
 | RouteEditorView | 製程路線編輯（依序設定產品經過的站點） |
@@ -333,21 +335,12 @@ HMI-Dashboard/
 ## 畫面截圖
 
 ### 產線總覽
-KPI 卡片（今日產量、良率、OEE、異常次數）、四台機台的即時狀態與今日 OEE，以及工單列表（含指派機台、產量、完成進度、良品與不良）。
+KPI 卡片（今日產量、良率、OEE、異常次數）、四台機台的即時狀態與今日 OEE（停機與復機操作在卡片上），以及工單列表（含機台、目前站點、產量進度、良品與不良）。
 
 <img src="docs/images/01-overview-running.png" alt="產線總覽" width="900" />
 
-### 多機台狀態與停機
-每台機台顯示狀態、溫度、壓力、目前工單與今日 OEE，並提供停機與復機操作；停機中的機台顯示停機原因。
-
-<img src="docs/images/14-machine-cards.png" alt="機台卡片" width="900" />
-
-運轉中的機台卡片：
-
-<img src="docs/images/15-machine-running.png" alt="運轉中的機台卡片" width="320" />
-
 ### 建立工單與指派機台
-以主檔選擇產品建立工單；開始工單時可選擇要使用的機台（只列出可用的待機機台），或交給系統自動指派。
+以主檔選擇產品建立工單；沒有製程路線的產品開始工單時可選擇要使用的機台（只列出可用的待機機台），或交給系統自動指派。
 
 <img src="docs/images/02-create-work-order.png" alt="建立工單" width="900" />
 
@@ -358,20 +351,23 @@ KPI 卡片（今日產量、良率、OEE、異常次數）、四台機台的即�
 
 <img src="docs/images/12-downtime-dialog.png" alt="手動停機" width="520" />
 
+### 在製品（WIP）看板
+各站點顯示機台運轉數、待進站與加工中批數、在製品件數，點選站點即可篩選下方批號清單。
+
+<img src="docs/images/17-wip-board.png" alt="在製品看板" width="900" />
+
+批號可填寫原因後 Hold，被 Hold 的批號不會進入下一站，Release 後恢復流動：
+
+<img src="docs/images/18-wip-hold.png" alt="批號 Hold" width="900" />
+
 ### 基本資料管理
 產品、機台、站點、製程路線、不良原因、停機原因主檔，支援搜尋、新增、編輯與停用。
 
 <img src="docs/images/10-master-data.png" alt="基本資料管理" width="900" />
 
-### 在製品（WIP）看板
-各站點顯示機台運轉數、待進站與加工中批數、在製品件數，下方列出每個批號的目前站點與狀態，可依站點篩選。
+製程路線：為產品設定依序經過的站點（可新增、上移、下移、移除）：
 
-<img src="docs/images/17-wip-board.png" alt="在製品看板" width="900" />
-
-### Hold／Release
-品管可對批號填寫原因並 Hold，被 Hold 的批號不會進入下一站，Release 後恢復流動。
-
-<img src="docs/images/18-wip-hold.png" alt="批號 Hold" width="900" />
+<img src="docs/images/20-route-editor.png" alt="製程路線編輯" width="900" />
 
 ### 批號追溯
 依批號或工單查詢，查看批號摘要、不良原因分布、期間警報與產量紀錄。
@@ -387,12 +383,12 @@ KPI 卡片（今日產量、良率、OEE、異常次數）、四台機台的即�
 <img src="docs/images/19-track-history-csv.png" alt="進出站履歷 CSV" width="800" />
 
 ### 稼動分析
-各機台計畫生產時間、運轉時間、停機時間、可用率、效能率、良率與 OEE，搭配 OEE 日趨勢圖與停機明細。
+全線 OEE 與可用率、效能率、良率，搭配 OEE 日趨勢圖、機台摘要與停機明細。
 
 <img src="docs/images/11-oee-analysis.png" alt="稼動分析" width="900" />
 
 ### 單機 HMI 與異常通知
-溫度折線圖、狀態燈與事件記錄，警告與異常會在右上角跳出 Toast 通知。
+溫度折線圖、狀態燈與事件記錄，警告與異常會跳出 Toast 通知。
 
 <img src="docs/images/03-single-hmi-toast.png" alt="單機 HMI 與 Toast 通知" width="900" />
 
@@ -401,12 +397,12 @@ KPI 卡片（今日產量、良率、OEE、異常次數）、四台機台的即�
 <img src="docs/images/16-windows-notification.png" alt="Windows 系統警報通知" width="380" />
 
 ### 歷史查詢：警報事件
-依日期範圍、機台、工單篩選，列出事件類型、溫度數值、發生時間、機台、工單與批號。
+依日期範圍（可用「今天、近 7 天、本月」快速選取）、機台、工單篩選，列出事件類型、溫度數值、發生時間、機台、工單與批號。
 
 <img src="docs/images/04-history-alarm.png" alt="歷史查詢 警報事件" width="900" />
 
 ### 歷史查詢：生產紀錄
-依日期範圍、機台、工單與批號查詢，並統計總良品、總不良與整體良率。
+依日期範圍、機台、工單與批號查詢，並統計紀錄筆數、總良品、總不良與整體良率。
 
 <img src="docs/images/05-history-production.png" alt="歷史查詢 生產紀錄" width="900" />
 

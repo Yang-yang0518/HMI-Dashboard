@@ -18,14 +18,14 @@ public sealed class MasterDataView : Wpf.UserControl
 
     public MasterDataView()
     {
-        var tabs = new Wpf.TabControl { Margin = new Thickness(8) };
+        var tabs = new Wpf.TabControl { Margin = ThemePalette.Insets("Space8") };
         foreach (var kind in Enum.GetValues<MasterDataKind>())
         {
             var page = new Page(kind);
             _pages.Add(page);
-            tabs.Items.Add(new Wpf.TabItem { Header = MasterDataEditor.KindName(kind), Padding = new Thickness(16, 8, 16, 8), Content = BuildPage(page) });
+            tabs.Items.Add(new Wpf.TabItem { Header = MasterDataEditor.KindName(kind), Padding = ThemePalette.Insets("Spacing16_8_16_8"), Content = BuildPage(page) });
         }
-        tabs.Items.Add(new Wpf.TabItem { Header = "製程路線", Padding = new Thickness(16, 8, 16, 8), Content = _routes });
+        tabs.Items.Add(new Wpf.TabItem { Header = "製程路線", Padding = ThemePalette.Insets("Spacing16_8_16_8"), Content = _routes });
         _routes.RouteChanged += (_, _) => MasterDataChanged?.Invoke(this, EventArgs.Empty);
         Content = tabs;
     }
@@ -45,26 +45,21 @@ public sealed class MasterDataView : Wpf.UserControl
 
     private FrameworkElement BuildPage(Page page)
     {
-        var grid = new Wpf.Grid { Margin = new Thickness(8) };
+        var grid = new Wpf.Grid { Margin = ThemePalette.Insets("Space8") };
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition());
-        var toolbar = new Wpf.WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        toolbar.Children.Add(new Wpf.TextBlock { Text = "搜尋代碼或名稱", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        var toolbar = new Wpf.WrapPanel { Margin = ThemePalette.Insets("Spacing0_0_0_12") };
+        toolbar.Children.Add(new Wpf.TextBlock { Text = "搜尋代碼或名稱", VerticalAlignment = VerticalAlignment.Center, Margin = ThemePalette.Insets("Spacing0_0_8_0") });
         page.Search.Width = 180;
-        page.Search.Margin = new Thickness(0, 0, 12, 0);
+        page.Search.Margin = ThemePalette.Insets("Spacing0_0_12_0");
         toolbar.Children.Add(page.Search);
         page.ShowInactive.Content = "顯示已停用";
-        page.ShowInactive.Margin = new Thickness(0, 0, 14, 0);
+        page.ShowInactive.Margin = ThemePalette.Insets("Spacing0_0_16_0");
         toolbar.Children.Add(page.ShowInactive);
         var add = MakeButton("新增");
-        var edit = MakeButton("編輯");
-        var toggle = MakeButton("停用／啟用");
+        add.SetResourceReference(StyleProperty, "PrimaryButton");
         add.Click += async (_, _) => await EditAsync(page, true);
-        edit.Click += async (_, _) => await EditAsync(page, false);
-        toggle.Click += async (_, _) => await ToggleAsync(page);
         toolbar.Children.Add(add);
-        toolbar.Children.Add(edit);
-        toolbar.Children.Add(toggle);
         grid.Children.Add(toolbar);
 
         page.Grid.AutoGenerateColumns = false;
@@ -82,13 +77,39 @@ public sealed class MasterDataView : Wpf.UserControl
         if (page.Kind == MasterDataKind.DowntimeReason)
             page.Grid.Columns.Add(new Wpf.DataGridTextColumn { Header = "類別", Binding = new Binding(nameof(MasterDataRow.Category)), Width = 130 });
         page.Grid.Columns.Add(new Wpf.DataGridTextColumn { Header = "狀態", Binding = new Binding(nameof(MasterDataRow.StatusText)), Width = 90 });
+        var rowStyle = new Style(typeof(Wpf.DataGridRow), (Style)System.Windows.Application.Current.FindResource(typeof(Wpf.DataGridRow)));
+        var inactive = new DataTrigger { Binding = new Binding(nameof(MasterDataRow.IsActive)), Value = false };
+        inactive.Setters.Add(new Setter(UIElement.OpacityProperty, 0.55));
+        rowStyle.Triggers.Add(inactive);
+        page.Grid.RowStyle = rowStyle;
+        var actions = new FrameworkElementFactory(typeof(Wpf.StackPanel));
+        actions.SetValue(Wpf.StackPanel.OrientationProperty, Wpf.Orientation.Horizontal);
+        foreach (var edit in new[] { true, false })
+        {
+            var button = new FrameworkElementFactory(typeof(Wpf.Button));
+            button.SetValue(Wpf.Button.ContentProperty, edit ? "✎" : "⏻");
+            button.SetValue(FrameworkElement.ToolTipProperty, edit ? "編輯" : "停用／啟用");
+            button.SetValue(FrameworkElement.WidthProperty, 36.0);
+            button.SetValue(FrameworkElement.MinHeightProperty, 32.0);
+            button.AddHandler(Wpf.Button.ClickEvent, new RoutedEventHandler(async (sender, _) =>
+            {
+                if (sender is not Wpf.Button b || b.DataContext is not MasterDataRow row) return;
+                page.Grid.SelectedItem = row;
+                if (edit) await EditAsync(page, false); else await ToggleAsync(page);
+            }));
+            actions.AppendChild(button);
+        }
+        page.Grid.Columns.Add(new Wpf.DataGridTemplateColumn
+        {
+            Header = "操作", Width = 100, CellTemplate = new DataTemplate { VisualTree = actions }
+        });
         page.Grid.ItemsSource = page.View;
         Wpf.Grid.SetRow(page.Grid, 1);
         grid.Children.Add(page.Grid);
         return grid;
     }
 
-    private static Wpf.Button MakeButton(string text) => new() { Content = text, Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(3, 0, 3, 0) };
+    private static Wpf.Button MakeButton(string text) => new() { Content = text, Padding = ThemePalette.Insets("Spacing12_4_12_4"), Margin = ThemePalette.Insets("Spacing4_0_4_0") };
 
     private async Task ReloadAsync(Page page)
     {

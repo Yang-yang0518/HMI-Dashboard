@@ -346,7 +346,7 @@ public sealed partial class HmiRepository
         return table;
     });
 
-    public DataTable QueryHistory(DateTime start, DateTime endExclusive, string? machine, string? workOrder) => RunResult<DataTable>(() =>
+    public DataTable QueryHistory(DateTime start, DateTime endExclusive, string? machine, string? workOrder, string? lot = null) => RunResult<DataTable>(() =>
     {
         const string sql = @"SELECT e.Id,e.EventType,e.Value,e.OccurredAt,COALESCE(m.MachineName,e.MachineName) AS MachineName,
             e.WorkOrderNo,COALESCE(e.LotNo,N'—') AS LotNo
@@ -355,6 +355,7 @@ public sealed partial class HmiRepository
             WHERE e.OccurredAt>=@start AND e.OccurredAt<@end
               AND (@machine IS NULL OR COALESCE(m.MachineName,e.MachineName)=@machine)
               AND (@workOrder IS NULL OR e.WorkOrderNo=@workOrder)
+              AND (@lot IS NULL OR CHARINDEX(@lot,e.LotNo)>0)
             ORDER BY e.OccurredAt DESC";
         using var connection = DatabaseService.OpenConnection();
         using var command = new SqlCommand(sql, connection);
@@ -362,6 +363,7 @@ public sealed partial class HmiRepository
         command.Parameters.Add("@end", SqlDbType.DateTime2).Value = endExclusive;
         command.Parameters.Add("@machine", SqlDbType.NVarChar, 50).Value = (object?)machine ?? DBNull.Value;
         command.Parameters.Add("@workOrder", SqlDbType.NVarChar, 30).Value = (object?)workOrder ?? DBNull.Value;
+        command.Parameters.Add("@lot", SqlDbType.NVarChar, 30).Value = (object?)lot ?? DBNull.Value;
         var table = new DataTable();
         using var adapter = new SqlDataAdapter(command);
         adapter.Fill(table);

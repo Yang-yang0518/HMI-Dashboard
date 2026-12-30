@@ -67,15 +67,17 @@ public sealed record MasterDataRow(string Code, string Name, bool IsActive, stri
 
 public sealed class StatusToBrushConverter : IValueConverter
 {
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value?.ToString() switch
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
-        "運轉" or "運轉中" or "正常" or "運行中" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(34, 197, 94)),
-        "警告" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(250, 204, 21)),
-        "待機" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(156, 163, 175)),
-        "異常" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(239, 68, 68)),
-        "停機" => new SolidColorBrush(System.Windows.Media.Color.FromRgb(180, 94, 72)),
-        _ => new SolidColorBrush(System.Windows.Media.Color.FromRgb(156, 163, 175))
-    };
+        var key = value?.ToString() switch
+        {
+            "運轉" or "運轉中" or "正常" or "運行中" or "生產中" or "已完成" or "加工中" => "NormalBrush",
+            "警告" => "WarningBrush",
+            "異常" or "Hold" => "AlarmBrush",
+            _ => "IdleBrush"
+        };
+        return System.Windows.Application.Current.FindResource(key);
+    }
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => throw new NotSupportedException();
 }

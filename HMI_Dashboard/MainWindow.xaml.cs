@@ -45,8 +45,8 @@ public partial class MainWindow : Window
     public ObservableCollection<ISeries> Series { get; } = new();
     public ObservableCollection<Axis> XAxes { get; } = new();
     public ObservableCollection<Axis> YAxes { get; } = new();
-    public SolidColorPaint LegendTextPaint { get; } = new(new SKColor(229, 231, 235));
-    public SolidColorPaint LegendBackgroundPaint { get; } = new(new SKColor(31, 41, 55));
+    public SolidColorPaint LegendTextPaint { get; } = new(ThemePalette.Color("MutedBrush"));
+    public SolidColorPaint LegendBackgroundPaint { get; } = new(ThemePalette.Color("SurfaceBrush"));
     public ObservableCollection<MachineCard> Machines => _simulation.Machines;
     public ObservableCollection<WorkOrderRow> WorkOrders => _simulation.WorkOrders;
     public ObservableCollection<AppToast> Toasts { get; } = new();
@@ -71,11 +71,11 @@ public partial class MainWindow : Window
             _alertIcon.Visible = false; _alertIcon.Dispose();
         };
         DataContext = this;
-        Series.Add(new LineSeries<double> { Values = _tempValues, Name = "溫度", Stroke = new SolidColorPaint(new SKColor(56, 189, 248), 3), GeometrySize = 0, Fill = null });
-        XAxes.Add(new Axis { Name = "時間", Labels = _timeLabels, LabelsPaint = new SolidColorPaint(new SKColor(156, 163, 175)), NamePaint = new SolidColorPaint(new SKColor(209, 213, 219)), TextSize = 11 });
-        YAxes.Add(new Axis { LabelsPaint = new SolidColorPaint(SKColors.Gray), MinLimit = 0, MaxLimit = 150 });
+        Series.Add(new LineSeries<double> { Values = _tempValues, Name = "溫度", Stroke = new SolidColorPaint(ThemePalette.Color("AccentBrush"), 3), GeometrySize = 0, Fill = null });
+        XAxes.Add(new Axis { Name = "時間", Labels = _timeLabels, LabelsPaint = new SolidColorPaint(ThemePalette.Color("MutedBrush")), NamePaint = new SolidColorPaint(ThemePalette.Color("HeadingBrush")), TextSize = 11 });
+        YAxes.Add(new Axis { LabelsPaint = new SolidColorPaint(ThemePalette.Color("IdleBrush")), MinLimit = 0, MaxLimit = 150 });
         YAxes[0].Name = "溫度 (°C)";
-        YAxes[0].NamePaint = new SolidColorPaint(new SKColor(209, 213, 219));
+        YAxes[0].NamePaint = new SolidColorPaint(ThemePalette.Color("HeadingBrush"));
         Loaded += InitializeDatabaseAsync;
         _timer.Tick += OnTimerTick;
         UpdateWorkOrderActionButtons();
@@ -165,13 +165,13 @@ public partial class MainWindow : Window
     {
         if (_isRunning) return;
         _singleHmiState = "運轉中";
-        _isRunning = true; _timer.Start(); StatusLight.Fill = Brushes.LimeGreen; StatusText.Text = "運轉中"; AddLog("單機 HMI 模擬啟動");
+        _isRunning = true; _timer.Start(); StatusLight.Fill = ThemePalette.Brush("NormalBrush"); StatusText.Text = "運轉中"; AddLog("單機 HMI 模擬啟動");
     }
     private void BtnStop_Click(object sender, RoutedEventArgs e)
     {
         _isRunning = false;
         _singleHmiState = "運轉中";
-        StatusLight.Fill = Brushes.Yellow; StatusText.Text = "待機"; AddLog("單機 HMI 模擬停止");
+        StatusLight.Fill = ThemePalette.Brush("IdleBrush"); StatusText.Text = "待機"; AddLog("單機 HMI 模擬停止");
     }
 
     private async void StopMachine_Click(object sender, RoutedEventArgs e)
@@ -251,7 +251,7 @@ public partial class MainWindow : Window
             _ => temp >= limit ? "異常" : temp >= limit - 10 || (_singleHmiState == "異常" && temp >= limit - 13)
                 ? "警告" : "運轉中"
         };
-        StatusLight.Fill = state == "異常" ? Brushes.Red : state == "警告" ? Brushes.Yellow : Brushes.LimeGreen;
+        StatusLight.Fill = state == "異常" ? ThemePalette.Brush("AlarmBrush") : state == "警告" ? ThemePalette.Brush("WarningBrush") : ThemePalette.Brush("NormalBrush");
         StatusText.Text = state;
         if (state == _singleHmiState) return;
         var previousState = _singleHmiState;
@@ -440,11 +440,48 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { ReportDatabaseIssue("儲存警報事件", ex); return false; }
     }
+    private void Navigate_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button button || button.CommandParameter is not string key) return;
+        if ((key is "wip" or "master" or "history" or "oee") && !_databaseReady)
+        {
+            DialogService.ShowWarning(this, "資料庫尚未就緒", "請確認資料庫連線後再試。");
+            return;
+        }
+
+        var page = key switch
+        {
+            "overview" => ("產線總覽", "即時掌握產線設備與工單狀態", OverviewTab),
+            "wip" => ("在製品 WIP", "查看各站點的排隊與加工狀態", WipTab),
+            "oee" => ("稼動分析", "檢視機台 OEE 與停機分析", HistoryTab),
+            "master" => ("基本資料", "管理產品、機台與製程主檔", MasterDataTab),
+            "history" => ("歷史查詢", "追溯警報、產量與批號紀錄", HistoryTab),
+            "hmi" => ("單機 HMI", "監看模擬設備數值與事件", SingleHmiTab),
+            _ => ("產線總覽", "即時掌握產線設備與工單狀態", OverviewTab)
+        };
+        Pages.SelectedItem = page.Item3;
+        if (key is "oee" or "history")
+        {
+            HistoryControl.ShowOee(key == "oee");
+            _ = HistoryControl.ActivateAsync(key == "oee");
+        }
+        PageTitleText.Text = page.Item1;
+        PageDescription.Text = page.Item2;
+        CreateWorkOrderButton.Visibility = key == "overview" ? Visibility.Visible : Visibility.Collapsed;
+        HistoryExportButton.Visibility = key is "history" or "oee" ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var nav in NavButtons.Children.OfType<System.Windows.Controls.Button>())
+            nav.Tag = nav == button ? "Selected" : null;
+    }
+
+    private void ExportHistory_Click(object sender, RoutedEventArgs e) => HistoryControl.ExportCurrent();
+
     private void BtnHistory_Click(object sender, RoutedEventArgs e) => new HistoryWindow().Show();
     private void BtnWip_Click(object sender, RoutedEventArgs e) => new WipWindow { Owner = this }.Show();
     private void AddLog(string message) { if (LogList != null) LogList.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] {message}"); }
     private void ReportDatabaseIssue(string operation, Exception exception, bool showToast = true)
     {
+        DbStatusLight.Fill = ThemePalette.Brush("AlarmBrush");
+        DbStatusLabel.Text = "資料庫離線";
         DatabaseStatusText.Text = "資料庫離線 · 請檢查設定";
         DatabaseStatusText.Visibility = Visibility.Visible;
         if (_databaseIssueReported) return;
@@ -505,6 +542,8 @@ public partial class MainWindow : Window
     private void ClearDatabaseIssue()
     {
         _databaseIssueReported = false;
+        DbStatusLight.Fill = ThemePalette.Brush("NormalBrush");
+        DbStatusLabel.Text = "資料庫連線正常";
         DatabaseStatusText.Visibility = Visibility.Collapsed;
     }
     private void ShowAlert(string message)

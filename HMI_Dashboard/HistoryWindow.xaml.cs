@@ -8,7 +8,7 @@ using System.Windows.Threading;
 
 namespace HMI_Dashboard;
 
-public partial class HistoryWindow : Window
+public partial class HistoryView : System.Windows.Controls.UserControl
 {
     private readonly HmiRepository _repository = new();
     private DataTable _currentData = new();
@@ -17,7 +17,9 @@ public partial class HistoryWindow : Window
     private int _traceRequest;
     private readonly string? _initialWorkOrder;
 
-    public HistoryWindow(string? workOrder = null)
+    public HistoryView() : this(null) { }
+
+    public HistoryView(string? workOrder)
     {
         _initialWorkOrder = workOrder;
         InitializeComponent();
@@ -30,11 +32,50 @@ public partial class HistoryWindow : Window
         MachineFilter.SelectedIndex = WorkOrderFilter.SelectedIndex = 0;
         ProductionMachineFilter.SelectedIndex = ProductionWorkOrderFilter.SelectedIndex = 0;
         InitializeOeeControls();
-        Loaded += HistoryWindow_Loaded;
     }
 
-    private async void HistoryWindow_Loaded(object sender, RoutedEventArgs e)
+    private bool _initialized;
+    private Window? DialogOwner => Window.GetWindow(this);
+    public void ShowOee(bool show)
     {
+        foreach (var tab in HistoryTabs.Items.OfType<TabItem>())
+            tab.Visibility = (tab == OeeTab) == show ? Visibility.Visible : Visibility.Collapsed;
+        HistoryTabs.SelectedItem = show ? OeeTab : HistoryTabs.Items[0];
+        BtnExport.Visibility = BtnProductionExport.Visibility = LotExportButton.Visibility =
+            OeeExportButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void HistoryTabs_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (sender == HistoryTabs && QuickRangePanel is not null)
+            QuickRangePanel.Visibility = HistoryTabs.SelectedItem == LotTraceTab ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private async void QuickRange_Click(object sender, RoutedEventArgs e)
+    {
+        var tag = (sender as System.Windows.Controls.Button)?.Tag as string;
+        var today = DateTime.Today;
+        var start = tag == "week" ? today.AddDays(-6) : tag == "month" ? new DateTime(today.Year, today.Month, 1) : today;
+        if (HistoryTabs.SelectedItem == OeeTab) { OeeStartDate.SelectedDate = start; OeeEndDate.SelectedDate = today; await QueryOeeAsync(); }
+        else if (HistoryTabs.SelectedIndex == 1) { ProductionStartDate.SelectedDate = start; ProductionEndDate.SelectedDate = today; await QueryProductionHistoryAsync(); }
+        else { StartDate.SelectedDate = start; EndDate.SelectedDate = today; await QueryAlarmHistoryAsync(); }
+    }
+
+    public void ExportCurrent()
+    {
+        var args = new RoutedEventArgs();
+        if (HistoryTabs.SelectedItem == OeeTab) OeeExport_Click(this, args);
+        else if (HistoryTabs.SelectedItem == LotTraceTab) LotExport_Click(this, args);
+        else if (HistoryTabs.SelectedIndex == 1) BtnProductionExport_Click(this, args);
+        else BtnExport_Click(this, args);
+    }
+
+    public Task ActivateAsync(bool oee) => oee ? LoadOeeAsync() : LoadHistoryAsync();
+
+    private async Task LoadHistoryAsync()
+    {
+        if (_initialized) return;
+        _initialized = true;
         try
         {
             var alarmOptionsTask = Task.Run(_repository.LoadHistoryFilterOptions);
@@ -60,8 +101,9 @@ public partial class HistoryWindow : Window
         }
         catch (Exception ex)
         {
+            _initialized = false;
             MainWindow.LogException("載入歷史查詢篩選條件", ex);
-            DialogService.ShowError(this, "歷史資料庫連線失敗", FriendlyDatabaseMessage(ex));
+            DialogService.ShowError(DialogOwner, "歷史資料庫連線失敗", FriendlyDatabaseMessage(ex));
         }
     }
 
@@ -77,17 +119,20 @@ public partial class HistoryWindow : Window
         {
             var machine = MachineFilter.SelectedIndex <= 0 ? null : MachineFilter.SelectedItem?.ToString();
             var workOrder = WorkOrderFilter.SelectedIndex <= 0 ? null : WorkOrderFilter.SelectedItem?.ToString();
-            var data = await Task.Run(() => _repository.QueryHistory(start, endExclusive, machine, workOrder));
+            var lot = string.IsNullOrWhiteSpace(AlarmLotFilter.Text) ? null : AlarmLotFilter.Text.Trim();
+            var data = await Task.Run(() => _repository.QueryHistory(start, endExclusive, machine, workOrder, lot));
             _currentData = data;
             ResultGrid.ItemsSource = data.DefaultView;
             int alarmCount = data.AsEnumerable().Count(row => row["EventType"].ToString() == "ALARM");
             int warningCount = data.AsEnumerable().Count(row => row["EventType"].ToString() == "WARNING");
-            SummaryText.Text = $"共 {data.Rows.Count} 筆記錄　｜　異常：{alarmCount} 筆　警告：{warningCount} 筆";
+            SummaryText.Text = data.Rows.Count.ToString("N0");
+            AlarmSummary.Text = alarmCount.ToString("N0");
+            WarningSummary.Text = warningCount.ToString("N0");
         }
         catch (Exception ex)
         {
             MainWindow.LogException("查詢警報事件", ex);
-            DialogService.ShowError(this, "歷史查詢失敗", FriendlyDatabaseMessage(ex));
+            DialogService.ShowError(DialogOwner, "歷史查詢失敗", FriendlyDatabaseMessage(ex));
         }
         finally
         {
@@ -119,12 +164,15 @@ public partial class HistoryWindow : Window
             long defectTotal = data.AsEnumerable().Sum(row => Convert.ToInt64(row["DefectQuantity"]));
             var total = goodTotal + defectTotal;
             var yield = total == 0 ? "—" : (goodTotal / (double)total).ToString("P1");
-            ProductionSummaryText.Text = $"共 {data.Rows.Count} 筆　｜　總良品：{goodTotal:N0}　總不良：{defectTotal:N0}　整體良率：{yield}";
+            ProductionSummaryText.Text = data.Rows.Count.ToString("N0");
+            GoodSummary.Text = goodTotal.ToString("N0");
+            DefectSummary.Text = defectTotal.ToString("N0");
+            YieldSummary.Text = yield;
         }
         catch (Exception ex)
         {
             MainWindow.LogException("查詢生產紀錄", ex);
-            DialogService.ShowError(this, "生產紀錄查詢失敗", FriendlyDatabaseMessage(ex));
+            DialogService.ShowError(DialogOwner, "生產紀錄查詢失敗", FriendlyDatabaseMessage(ex));
         }
         finally
         {
@@ -151,7 +199,7 @@ public partial class HistoryWindow : Window
         endExclusive = default;
         if (startPicker.SelectedDate is null || endPicker.SelectedDate is null)
         {
-            DialogService.ShowWarning(this, "日期範圍未完成", "請選擇開始日期與結束日期。");
+            DialogService.ShowWarning(DialogOwner, "日期範圍未完成", "請選擇開始日期與結束日期。");
             return false;
         }
 
@@ -159,7 +207,7 @@ public partial class HistoryWindow : Window
         endExclusive = endPicker.SelectedDate.Value.Date.AddDays(1);
         if (endExclusive <= start)
         {
-            DialogService.ShowWarning(this, "日期範圍錯誤", "結束日期必須晚於或等於開始日期。");
+            DialogService.ShowWarning(DialogOwner, "日期範圍錯誤", "結束日期必須晚於或等於開始日期。");
             return false;
         }
         return true;
@@ -169,7 +217,7 @@ public partial class HistoryWindow : Window
     {
         if (_currentData.Rows.Count == 0)
         {
-            DialogService.ShowWarning(this, "沒有可匯出的資料", "請先執行查詢，再匯出 CSV。");
+            DialogService.ShowWarning(DialogOwner, "沒有可匯出的資料", "請先執行查詢，再匯出 CSV。");
             return;
         }
 
@@ -187,12 +235,12 @@ public partial class HistoryWindow : Window
             writer.WriteLine("編號,事件類型,溫度數值,發生時間,機台,工單,批號");
             foreach (DataRow row in _currentData.Rows)
                 writer.WriteLine(string.Join(",", new[] { row["Id"], row["EventType"], EventTemperature(row["Value"]), row["OccurredAt"], row["MachineName"], row["WorkOrderNo"], row["LotNo"] }.Select(Csv)));
-            DialogService.ShowInfo(this, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
+            DialogService.ShowInfo(DialogOwner, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
         }
         catch (Exception ex)
         {
             MainWindow.LogException("匯出警報事件 CSV", ex);
-            DialogService.ShowError(this, "CSV 匯出失敗", ex.Message);
+            DialogService.ShowError(DialogOwner, "CSV 匯出失敗", ex.Message);
         }
     }
 
@@ -200,7 +248,7 @@ public partial class HistoryWindow : Window
     {
         if (_productionData.Rows.Count == 0)
         {
-            DialogService.ShowWarning(this, "沒有可匯出的資料", "此範圍內沒有生產紀錄。");
+            DialogService.ShowWarning(DialogOwner, "沒有可匯出的資料", "此範圍內沒有生產紀錄。");
             return;
         }
 
@@ -226,12 +274,12 @@ public partial class HistoryWindow : Window
                 };
                 writer.WriteLine(string.Join(",", values.Select(Csv)));
             }
-            DialogService.ShowInfo(this, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
+            DialogService.ShowInfo(DialogOwner, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
         }
         catch (Exception ex)
         {
             MainWindow.LogException("匯出生產紀錄 CSV", ex);
-            DialogService.ShowError(this, "CSV 匯出失敗", ex.Message);
+            DialogService.ShowError(DialogOwner, "CSV 匯出失敗", ex.Message);
         }
     }
 
@@ -253,7 +301,7 @@ public partial class HistoryWindow : Window
         catch (Exception ex)
         {
             MainWindow.LogException("查詢批號", ex);
-            DialogService.ShowError(this, "批號查詢失敗", FriendlyDatabaseMessage(ex));
+            DialogService.ShowError(DialogOwner, "批號查詢失敗", FriendlyDatabaseMessage(ex));
         }
         finally { LotQueryButton.Content = "查詢"; LotQueryButton.IsEnabled = true; }
     }
@@ -294,13 +342,13 @@ public partial class HistoryWindow : Window
         catch (Exception ex)
         {
             MainWindow.LogException("載入批號詳情", ex);
-            if (request == _traceRequest) DialogService.ShowError(this, "批號詳情載入失敗", FriendlyDatabaseMessage(ex));
+            if (request == _traceRequest) DialogService.ShowError(DialogOwner, "批號詳情載入失敗", FriendlyDatabaseMessage(ex));
         }
     }
 
     private async void LotExport_Click(object sender, RoutedEventArgs e)
     {
-        if (_lots.Rows.Count == 0) { DialogService.ShowWarning(this, "沒有可匯出的資料", "請先查詢批號。"); return; }
+        if (_lots.Rows.Count == 0) { DialogService.ShowWarning(DialogOwner, "沒有可匯出的資料", "請先查詢批號。"); return; }
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             FileName = $"LotTrace_{DateTime.Now:yyyyMMdd_HHmmss}.csv",
@@ -345,12 +393,12 @@ public partial class HistoryWindow : Window
                         writer.WriteLine(string.Join(",", new object[] { entry.Lot, row["Seq"], row["StationName"], row["MachineName"],
                             row["TrackInAt"], row["TrackOutAt"], row["Duration"], row["InQty"], row["GoodQty"], row["DefectQty"] }.Select(Csv)));
             });
-            DialogService.ShowInfo(this, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
+            DialogService.ShowInfo(DialogOwner, "CSV 匯出完成", $"檔案已儲存至：\n{dialog.FileName}");
         }
         catch (Exception ex)
         {
             MainWindow.LogException("匯出批號追溯", ex);
-            DialogService.ShowError(this, "批號追溯匯出失敗", ex.Message);
+            DialogService.ShowError(DialogOwner, "批號追溯匯出失敗", ex.Message);
         }
         finally { LotExportButton.IsEnabled = true; }
     }
